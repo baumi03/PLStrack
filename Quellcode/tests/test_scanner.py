@@ -360,3 +360,151 @@ def test_api_routes_and_scanner_mode(tmp_path: Path) -> None:
 
 def test_default_scan_settings_are_valid() -> None:
     assert ScanSettings.from_payload(SETTINGS) == ScanSettings("high", "normal")
+
+
+# --- Manual head alignment ---
+
+
+def wait_head(rig: Rig) -> Dict[str, Any]:
+    return wait_until(lambda: rig.ctrl.get_status()["scanner"]["head"], lambda h: not h["action"])
+
+
+def reference_head(rig: Rig) -> None:
+    rig.scanner.head_speed_deg_s = 5000.0
+    rig.ctrl.control_scanner_head("reference", cables_confirmed=True)
+    assert wait_head(rig)["referenced"]
+
+
+def test_head_needs_reference_and_cable_confirmation(rig: Rig) -> None:
+    with pytest.raises(StateConflictError, match="Motorreferenz"):
+        rig.ctrl.control_scanner_head("move", 90.0, cables_confirmed=True)
+    with pytest.raises(ValidationError, match="Kabel"):
+        rig.ctrl.control_scanner_head("reference")
+    reference_head(rig)
+    with pytest.raises(ValidationError, match="360"):
+        rig.ctrl.control_scanner_head("move", 361.0, cables_confirmed=True)
+    rig.ctrl.control_scanner_head("move", 90.5, cables_confirmed=True)
+    head = wait_head(rig)
+    assert head["angle_deg"] == 90.5 and head["error"] == ""
+    rig.ctrl.control_scanner_head("hold")
+    assert wait_head(rig)["holding"]
+
+
+@pytest.mark.parametrize("stop_name", ["stop_scanner_head", "emergency_stop"])
+def test_stop_ends_head_rotation(rig: Rig, stop_name: str) -> None:
+    reference_head(rig)
+    rig.scanner.head_speed_deg_s = 10.0
+    rig.ctrl.control_scanner_head("move", 300.0, cables_confirmed=True)
+    with pytest.raises(StateConflictError, match="beschäftigt"):
+        rig.start()  # no run while the head turns
+    getattr(rig.ctrl, stop_name)()
+    head = wait_head(rig)
+    assert "STOP" in head["error"] and not head["moving"]
+    assert head["angle_deg"] < 100.0
+    assert rig.scanner.stop_count == 1
+
+
+def test_head_is_locked_during_run_and_after_fault(rig: Rig) -> None:
+    rig.scanner.scan_duration_s = 0.4
+    rig.start()
+    rig.wait_phase("SCANNING")
+    with pytest.raises(StateConflictError, match="laufende Messreihe"):
+        rig.ctrl.control_scanner_head("reference", cables_confirmed=True)
+    rig.ctrl.stop_scanner_head()  # must not touch the scan of the run
+    rig.wait_phase("DONE")
+    assert rig.scanner.stop_count == 0
+    rig.ctrl.emergency_stop()
+    with pytest.raises(StateConflictError):
+        rig.ctrl.control_scanner_head("reference", cables_confirmed=True)
+
+
+def test_connection_loss_while_turning_disconnects(rig: Rig) -> None:
+    rig.scanner.head_speed_deg_s = 1.0
+    rig.ctrl.control_scanner_head("reference", cables_confirmed=True)
+    rig.scanner.connection_lost = True
+    assert "Scannerzustand unbekannt" in wait_head(rig)["error"]
+    assert not rig.ctrl.get_status()["scanner"]["connected"]
+
+
+# --- Time plan ---
+
+
+def make_plan(rig: Rig, delay_s: float = 0.2, interval: float = 0, duration: float = 0) -> None:
+    request: Dict[str, Any] = {
+        "target_color": "white",
+        "operator": "Test",
+        "checklist_confirmed": True,
+        "auto_scan": True,
+        "cables_confirmed": True,
+        "scan_settings": SETTINGS,
+        "steps_mm": [0.0],
+    }
+    rig.ctrl.plan_sequence(time.time() + delay_s, interval, duration, request)
+
+
+def test_plan_starts_run_at_the_given_time(rig: Rig) -> None:
+    make_plan(rig, delay_s=0.5)
+    assert rig.ctrl.get_status()["plan"]["total"] == 1
+    with pytest.raises(StateConflictError, match="Zeitplan"):
+        rig.start()
+    with pytest.raises(StateConflictError, match="Zeitplan"):
+        rig.ctrl.create_project("Neu")
+    assert rig.ctrl.get_status()["sequence_state"] == "IDLE"
+    status = rig.wait(SequenceState.COMPLETED)
+    assert status["plan"] is None and "1 von 1" in status["plan_message"]
+    metadata = json.loads(next(rig.data_dir.rglob("metadata.json")).read_text(encoding="utf-8"))
+    assert metadata["scanner"]["plan"]["total"] == 1
+
+
+def test_plan_repeats_and_skips_missed_times(rig: Rig) -> None:
+    make_plan(rig, interval=15, duration=60)
+    plan = wait_until(lambda: rig.ctrl.get_status()["plan"], lambda p: p["started"] == 1)
+    assert plan["total"] == 4
+    assert plan["next_ts"] == pytest.approx(plan["start_ts"] + 900)
+    rig.wait(SequenceState.COMPLETED)
+
+    active = rig.ctrl._plan
+    assert active is not None
+    active.next_ts = time.time() - 3600  # computer was asleep
+    wait_until(lambda: rig.ctrl.get_status()["plan"], lambda p: p["skipped"] == 1)
+    assert len(rig.scanner.started_scans) == 1
+
+    # Run folders are named by the second.
+    time.sleep(1.0)
+    active.next_ts = time.time()  # due: starts from COMPLETED without operator input
+    wait_until(lambda: rig.ctrl.get_status()["plan"], lambda p: p["started"] == 2)
+
+
+@pytest.mark.parametrize("stop_name", ["emergency_stop", "abort_sequence", "stop_stage"])
+def test_stop_during_planned_run_ends_plan(rig: Rig, stop_name: str) -> None:
+    rig.scanner.scan_duration_s = 0.4
+    make_plan(rig, interval=1, duration=10)
+    rig.wait_phase("SCANNING")
+    getattr(rig.ctrl, stop_name)()
+    assert rig.ctrl.get_status()["plan"] is None
+
+
+@pytest.mark.parametrize("stop_name", ["emergency_stop", "cancel_plan"])
+def test_cancelled_plan_never_starts(rig: Rig, stop_name: str) -> None:
+    make_plan(rig, delay_s=0.4)
+    getattr(rig.ctrl, stop_name)()
+    if stop_name == "emergency_stop":
+        rig.ctrl.acknowledge_fault()
+    time.sleep(0.7)
+    assert rig.ctrl.get_status()["sequence_state"] == "IDLE"
+    assert rig.scanner.started_scans == []
+
+
+def test_plan_ends_with_reason_if_scanner_is_missing(rig: Rig) -> None:
+    make_plan(rig, delay_s=0.3)
+    rig.ctrl.disconnect_scanner()
+    status = wait_until(rig.ctrl.get_status, lambda s: s["plan"] is None)
+    assert "Scanner ist nicht verbunden" in status["plan_message"]
+    assert status["sequence_state"] == "IDLE"
+
+
+def test_plan_rejects_invalid_times(rig: Rig) -> None:
+    for delay, interval, duration in ((-5, 0, 0), (60, 0.5, 10), (60, 30, 10), (1e9, 0, 0)):
+        with pytest.raises(ValidationError):
+            make_plan(rig, delay, interval, duration)
+    assert rig.ctrl.get_status()["plan"] is None

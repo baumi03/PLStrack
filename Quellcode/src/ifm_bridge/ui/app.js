@@ -155,6 +155,36 @@
     manualScanBox: document.getElementById("manual-scan-box"),
     setScannerMode: document.getElementById("set-scanner-mode"),
 
+    headInfo: document.getElementById("head-info"),
+    headLock: document.getElementById("head-lock"),
+    headControls: document.getElementById("head-controls"),
+    headCablesCheck: document.getElementById("head-cables-check"),
+    headSlider: document.getElementById("head-slider"),
+    headTarget: document.getElementById("head-target"),
+    headMoveBtn: document.getElementById("head-move-btn"),
+    headRefBtn: document.getElementById("head-ref-btn"),
+    headHoldBtn: document.getElementById("head-hold-btn"),
+    headStopBtn: document.getElementById("head-stop-btn"),
+    headFromBtn: document.getElementById("head-from-btn"),
+    headToBtn: document.getElementById("head-to-btn"),
+    headStepBtns: document.querySelectorAll("[data-head-step]"),
+    vControls: document.getElementById("v-controls"),
+    vStepBtns: document.querySelectorAll("[data-v-step]"),
+    vCenter: document.getElementById("v-center"),
+    vCenterText: document.getElementById("v-center-text"),
+    vSpan: document.getElementById("v-span"),
+    vSpanText: document.getElementById("v-span-text"),
+    vWindowText: document.getElementById("v-window-text"),
+    planBox: document.getElementById("plan-box"),
+    planStart: document.getElementById("plan-start"),
+    planInterval: document.getElementById("plan-interval"),
+    planDuration: document.getElementById("plan-duration"),
+    planSummary: document.getElementById("plan-summary"),
+    planSetBtn: document.getElementById("plan-set-btn"),
+    planBanner: document.getElementById("plan-banner"),
+    planBannerText: document.getElementById("plan-banner-text"),
+    planCancelBtn: document.getElementById("plan-cancel-btn"),
+
     logPane: document.getElementById("pane-log"),
     logConsole: document.getElementById("log-console"),
   };
@@ -330,7 +360,8 @@
       el.manualScanRadio.checked = true;
     } else {
       const readyText = scanner.mode === "mock" ? "Mock" : "Bereit";
-      const text = scanner.busy ? phaseText : (scanner.connected ? readyText : "Getrennt");
+      const busyText = scanner.head && scanner.head.action ? "Kopf dreht" : phaseText;
+      const text = scanner.busy ? busyText : (scanner.connected ? readyText : "Getrennt");
       const level = scanner.busy ? "warn" : (scanner.connected ? "ok" : "danger");
       const device = scanner.info ? scanner.info.model + " " + scanner.info.serial_number : "nicht verbunden";
       setStatusPill(el.scannerStatusBadge, el.scannerStatusText, text, level, "Scanner: " + device);
@@ -371,6 +402,9 @@
       ? phaseText + " (" + job.scan_name + ")"
       : (seqState === "COMPLETED" ? "Messreihe abgeschlossen" : "Wartet auf die nächste Messung");
 
+    renderHead(scanner, seqState, status);
+    renderPlan(status, isIdle && autoSelected && Boolean(scanner.info));
+
     el.pauseBanner.classList.toggle("hidden", !isPaused);
     el.pauseReasonText.textContent = status.pause_reason || "–";
     el.pauseConnectBtn.classList.toggle("hidden", Boolean(scanner.connected));
@@ -378,6 +412,146 @@
     if (!isPaused || !scanner.connected) { el.resumeCablesCheck.checked = false; }
     el.resumeCablesCheck.disabled = !scanner.connected;
     el.resumeSeqBtn.disabled = !(isPaused && scanner.connected && !scanner.busy && el.resumeCablesCheck.checked);
+  }
+
+  // --- Manual alignment of the scan head ---
+  function renderHead(scanner, seqState, status) {
+    const head = scanner.head || { angle_deg: null };
+    const noRun = ["IDLE", "COMPLETED"].includes(seqState) && (status.fault_state || "NONE") === "NONE";
+    const ready = Boolean(scanner.connected) && noRun && !scanner.busy;
+    const cables = el.headCablesCheck.checked && Boolean(scanner.connected);
+    let lock = head.error || "";
+    if (scanner.mode === "manual") {
+      lock = "Scanner-Modus „Manuell“: Den Scanner direkt am Gerät ausrichten.";
+    } else if (!scanner.connected) {
+      lock = (head.error ? head.error + ". " : "") + "Zuerst oben den Scanner verbinden.";
+    } else if (!noRun) {
+      lock = "Während einer Messreihe oder Fehlersperre gesperrt.";
+    } else if (!head.referenced && !head.action) {
+      lock = (head.error ? head.error + ". " : "") + "Keine Motorreferenz: Zuerst die Referenzfahrt starten.";
+    }
+    el.headLock.textContent = lock;
+    el.headLock.classList.toggle("hidden", !lock);
+    el.headInfo.textContent = head.angle_deg === null
+      ? (head.action === "reference" ? "Referenzfahrt läuft" : "")
+      : "Horizontal " + fmt(head.angle_deg, 3) + "°" + (head.action === "move" ? " | dreht" : "") + (head.holding ? " | gehalten" : "");
+
+    if (!scanner.connected) { el.headCablesCheck.checked = false; }
+    el.headCablesCheck.disabled = !scanner.connected || !noRun;
+    const canMove = ready && Boolean(head.referenced) && cables;
+    el.headStepBtns.forEach(function (btn) { btn.disabled = !canMove; });
+    el.headMoveBtn.disabled = !canMove;
+    el.headSlider.disabled = el.headTarget.disabled = !ready || !head.referenced;
+    el.headRefBtn.disabled = !(ready && cables);
+    el.headHoldBtn.disabled = !ready || !head.referenced;
+    el.headHoldBtn.setAttribute("aria-pressed", String(Boolean(head.holding)));
+    el.headStopBtn.disabled = !head.action;
+    // The scan window of Z+F scanners ends at 181°.
+    const usable = ready && seqState === "IDLE" && head.angle_deg !== null && head.angle_deg <= 181;
+    el.headFromBtn.disabled = el.headToBtn.disabled = !usable;
+
+    el.vControls.disabled = el.scanVFrom.disabled;
+    renderVerticalWindow();
+  }
+
+  function sendHead(action, angle) {
+    runAction("POST", "/api/scanner/head", {
+      action: action,
+      angle_deg: angle,
+      cables_confirmed: el.headCablesCheck.checked,
+    });
+  }
+
+  function setHeadTarget(angle) {
+    el.headTarget.value = String(Number(angle.toFixed(3)));
+    el.headSlider.value = String(angle);
+  }
+
+  // The vertical sliders and the "Vertikal von/bis" fields show the same window.
+  // vSpanWanted keeps the chosen opening while the window is squeezed near 0° or 360°.
+  let vSpanWanted = 320;
+  function verticalWindow() {
+    const from = el.scanVFrom.valueAsNumber;
+    const to = el.scanVTo.valueAsNumber;
+    return to > from ? { center: (from + to) / 2, span: to - from } : null;
+  }
+
+  function renderVerticalWindow() {
+    const win = verticalWindow();
+    el.vWindowText.textContent = win ? fmt(el.scanVFrom.value, 0) + "–" + fmt(el.scanVTo.value, 0) + "°" : "–";
+    if (!win) { return; }
+    el.vCenterText.textContent = fmt(win.center, 0) + "°";
+    el.vSpanText.textContent = fmt(win.span, 0) + "°";
+    if (document.activeElement !== el.vCenter) { el.vCenter.value = String(win.center); }
+    if (document.activeElement !== el.vSpan) { el.vSpan.value = String(win.span); }
+  }
+
+  function setVerticalWindow(centerDeg, spanDeg) {
+    const center = Math.max(1, Math.min(359, centerDeg));
+    const half = Math.min(spanDeg / 2, center, 360 - center);
+    el.scanVFrom.value = String(Number((center - half).toFixed(1)));
+    el.scanVTo.value = String(Number((center + half).toFixed(1)));
+    el.cablesCheck.checked = false; // the confirmation belongs to the old window
+    renderVerticalWindow();
+    if (lastStatus) { renderPlsViz(lastStatus); }
+  }
+
+  // --- Time plan ---
+  function planInput() {
+    const start = el.planStart.value ? new Date(el.planStart.value).getTime() / 1000 : NaN;
+    const interval = el.planInterval.value === "" ? 0 : el.planInterval.valueAsNumber;
+    const duration = el.planDuration.value === "" ? 0 : el.planDuration.valueAsNumber * 60;
+    return { start_ts: start, interval_min: interval, duration_min: duration };
+  }
+
+  function clockText(ts) {
+    return new Date(ts * 1000).toLocaleString("de-DE", {
+      weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit",
+    });
+  }
+
+  function countdownText(seconds) {
+    const s = Math.max(0, Math.round(seconds));
+    const pad = function (n) { return String(n).padStart(2, "0"); };
+    const days = Math.floor(s / 86400);
+    return (days ? days + " d " : "") + pad(Math.floor(s / 3600) % 24) + ":" + pad(Math.floor(s / 60) % 60) + ":" + pad(s % 60);
+  }
+
+  let planWarnedFor = 0;
+  let planWasActive = false;
+  function renderPlan(status, available) {
+    const plan = status.plan;
+    if (planWasActive && !plan) {
+      // Tell the operator why no further run will start.
+      showFeedback(status.plan_message, !status.plan_message.includes("letzter Termin"));
+      el.planStart.value = "";
+    }
+    planWasActive = Boolean(plan);
+    el.planBox.classList.toggle("hidden", !available || Boolean(plan));
+    el.planBanner.classList.toggle("hidden", !plan);
+    if (plan) {
+      const left = plan.next_ts - Date.now() / 1000;
+      el.planBannerText.textContent =
+        "Messreihe " + (plan.started + plan.skipped + 1) + " von " + plan.total + " startet " +
+        clockText(plan.next_ts) + " Uhr (in " + countdownText(left) + ")" +
+        (plan.skipped ? ", " + plan.skipped + " ausgelassen" : "") + ".";
+      if (left <= 30 && planWarnedFor !== plan.next_ts) {
+        planWarnedFor = plan.next_ts;
+        playTone(660, 200, 0);
+        playTone(660, 200, 350);
+        playTone(660, 200, 700);
+      }
+      return;
+    }
+    const input = planInput();
+    let text = status.plan_message || "Ohne Zeitplan startet „Start“ oben die Messreihe sofort.";
+    if (Number.isFinite(input.start_ts)) {
+      const count = input.interval_min > 0 ? Math.ceil(input.duration_min / input.interval_min - 1e-9) : 1;
+      text = count > 1
+        ? count + " Messreihen, die letzte startet " + clockText(input.start_ts + (count - 1) * input.interval_min * 60) + " Uhr."
+        : "Eine Messreihe, Start " + clockText(input.start_ts) + " Uhr.";
+    }
+    el.planSummary.textContent = text;
   }
 
   function updateConnectionBanner() {
@@ -396,7 +570,7 @@
       (lastStatus.fault_state || "NONE") === "NONE"
     );
     const warmupDone = ifmDetected && warmupRemaining <= 0;
-    el.seqStartBtn.disabled = !(isIdle && warmupDone);
+    el.seqStartBtn.disabled = !(isIdle && warmupDone) || Boolean(lastStatus.plan);
   }
 
   function renderWarmup() {
@@ -1051,13 +1225,21 @@
       return ring + area + ' fill="var(--primary-soft)" stroke="var(--viz-line)" stroke-width="1.5"/>' +
         '<circle cx="' + cx + '" cy="' + cy + '" r="5" fill="var(--viz-device)"/>';
     };
+    // Pointer: current angle of the scan head.
+    let pointer = "";
+    if (scanner.head && scanner.head.angle_deg !== null) {
+      const rad = scanner.head.angle_deg * Math.PI / 180;
+      pointer = '<line x1="390" y1="65" x2="' + (390 + 52 * Math.sin(rad)).toFixed(1) + '" y2="' + (65 - 52 * Math.cos(rad)).toFixed(1) +
+        '" stroke="var(--warning)" stroke-width="2.5"/>' +
+        label(460, 98, 12, "warning", "Scankopf " + fmt(scanner.head.angle_deg, 1) + "°");
+    }
     const range = function (from, to) { return fmt(from, 0) + "° bis " + fmt(to, 0) + "°"; };
     const v = [el.scanVFrom.valueAsNumber, el.scanVTo.valueAsNumber];
     const hz = [el.scanHzFrom.valueAsNumber, el.scanHzTo.valueAsNumber];
     el.plsVizSvg.innerHTML =
       sector(80, v[0], v[1], 180) +
       label(150, 60, 12, "muted", "Vertikal (Profil)") + label(150, 80, 14, "text", range(v[0], v[1])) +
-      sector(390, hz[0], hz[1], 0) +
+      sector(390, hz[0], hz[1], 0) + pointer +
       label(460, 60, 12, "muted", "Horizontal (Draufsicht)") + label(460, 80, 14, "text", range(hz[0], hz[1])) +
       label(690, 50, 12, "muted", "Eingestellter Scanbereich") +
       label(690, 70, 14, "text", "Auflösung " + stepValue(el.scanResolution) + ", Qualität " + stepValue(el.scanQuality)) +
@@ -1267,16 +1449,13 @@
 
   el.warmupResetBtn.addEventListener("click", resetWarmupTimer);
 
-  el.seqStartBtn.addEventListener("click", function () {
-    if (!ifmDetected || warmupRemaining > 0) {
-      showFeedback("Bitte warten, bis der 5519A Aufwärm-Timer abgelaufen ist.", true);
-      return;
-    }
+  // Collect and check the run settings; returns null after telling the operator what is missing.
+  function runRequest() {
     if (!el.operatorInput.value.trim()) {
       showFeedback("Bitte zuerst die Bedienperson eintragen.", true);
       revealSection("stage", "stage-auto");
       el.operatorInput.focus();
-      return;
+      return null;
     }
     const steps = parseStepsList();
     const autoScan = el.autoScanCheck.checked;
@@ -1289,34 +1468,118 @@
       );
       if (connected) { revealSection("pls", "pls-auto"); }
       (connected ? el.cablesCheck : el.scannerConnectBtn).focus();
-      return;
+      return null;
     }
     // Each automatic run needs its own confirmation.
     el.cablesCheck.checked = false;
-    runAction(
-      "POST",
-      "/api/sequence/start",
-      {
-        auto_scan: autoScan,
-        cables_confirmed: cablesConfirmed,
-        scan_repetitions: el.scanRepetitions.valueAsNumber,
-        scan_settings: {
-          resolution: stepValue(el.scanResolution),
-          quality: stepValue(el.scanQuality),
-          hz_from_deg: el.scanHzFrom.valueAsNumber,
-          hz_to_deg: el.scanHzTo.valueAsNumber,
-          v_from_deg: el.scanVFrom.valueAsNumber,
-          v_to_deg: el.scanVTo.valueAsNumber,
-        },
-        target_color: el.targetColorSelect.value,
-        target_id: el.targetIdInput.value.trim() || undefined,
-        operator: el.operatorInput.value.trim(),
-        calibration_ref_id: el.calibRefInput.value.trim() || undefined,
-        steps_mm: steps,
-        checklist_confirmed: true,
+    return {
+      auto_scan: autoScan,
+      cables_confirmed: cablesConfirmed,
+      scan_repetitions: el.scanRepetitions.valueAsNumber,
+      scan_settings: {
+        resolution: stepValue(el.scanResolution),
+        quality: stepValue(el.scanQuality),
+        hz_from_deg: el.scanHzFrom.valueAsNumber,
+        hz_to_deg: el.scanHzTo.valueAsNumber,
+        v_from_deg: el.scanVFrom.valueAsNumber,
+        v_to_deg: el.scanVTo.valueAsNumber,
       },
-      "Messreihe gestartet."
-    );
+      target_color: el.targetColorSelect.value,
+      target_id: el.targetIdInput.value.trim() || undefined,
+      operator: el.operatorInput.value.trim(),
+      calibration_ref_id: el.calibRefInput.value.trim() || undefined,
+      steps_mm: steps,
+      checklist_confirmed: true,
+    };
+  }
+
+  el.seqStartBtn.addEventListener("click", function () {
+    if (!ifmDetected || warmupRemaining > 0) {
+      showFeedback("Bitte warten, bis der 5519A Aufwärm-Timer abgelaufen ist.", true);
+      return;
+    }
+    const request = runRequest();
+    if (request) { runAction("POST", "/api/sequence/start", request, "Messreihe gestartet."); }
+  });
+
+  el.planSetBtn.addEventListener("click", function () {
+    const times = planInput();
+    if (!Number.isFinite(times.start_ts)) {
+      showFeedback("Bitte Datum und Uhrzeit für den Start angeben.", true);
+      el.planStart.focus();
+      return;
+    }
+    if (!ifmDetected || times.start_ts < Date.now() / 1000 + warmupRemaining) {
+      showFeedback("Der Start liegt in der Vergangenheit oder vor dem Ende der Aufwärmzeit.", true);
+      return;
+    }
+    const request = runRequest();
+    if (request) { runAction("POST", "/api/sequence/plan", Object.assign(request, times), "Zeitplan gesetzt."); }
+  });
+  el.planCancelBtn.addEventListener("click", function () {
+    runAction("POST", "/api/sequence/plan/cancel", {}, "Zeitplan beendet.");
+  });
+  [el.planStart, el.planInterval, el.planDuration].forEach(function (input) {
+    input.addEventListener("input", function () { if (lastStatus) { renderStatus(lastStatus); } });
+  });
+
+  el.headCablesCheck.addEventListener("change", function () { if (lastStatus) { renderStatus(lastStatus); } });
+  el.headSlider.addEventListener("input", function () { setHeadTarget(el.headSlider.valueAsNumber); });
+  el.headTarget.addEventListener("input", function () {
+    if (Number.isFinite(el.headTarget.valueAsNumber)) { el.headSlider.value = el.headTarget.value; }
+  });
+  el.headMoveBtn.addEventListener("click", function () {
+    if (!Number.isFinite(el.headTarget.valueAsNumber)) {
+      showFeedback("Bitte einen Zielwinkel eingeben.", true);
+      return;
+    }
+    sendHead("move", el.headTarget.valueAsNumber);
+  });
+  el.headStepBtns.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      const angle = lastStatus.scanner.head.angle_deg + Number(btn.dataset.headStep);
+      if (angle < 0 || angle > 360) {
+        showFeedback("Der Scankopf dreht nur zwischen 0° und 360°, damit sich die Kabel nicht aufwickeln.", true);
+        return;
+      }
+      setHeadTarget(angle);
+      sendHead("move", angle);
+    });
+  });
+  el.headRefBtn.addEventListener("click", function () { sendHead("reference"); });
+  el.headHoldBtn.addEventListener("click", function () {
+    sendHead(lastStatus.scanner.head.holding ? "release" : "hold");
+  });
+  el.headStopBtn.addEventListener("click", function () {
+    runAction("POST", "/api/scanner/head/stop", {}, "Scankopf angehalten.");
+  });
+  [[el.headFromBtn, el.scanHzFrom, "Beginn"], [el.headToBtn, el.scanHzTo, "Ende"]].forEach(function (item) {
+    item[0].addEventListener("click", function () {
+      item[1].value = String(lastStatus.scanner.head.angle_deg);
+      el.cablesCheck.checked = false;
+      renderStatus(lastStatus);
+      showFeedback(item[2] + " des horizontalen Scanbereichs: " + item[1].value + "°", false);
+    });
+  });
+
+  el.vCenter.addEventListener("input", function () { setVerticalWindow(el.vCenter.valueAsNumber, vSpanWanted); });
+  el.vSpan.addEventListener("input", function () {
+    vSpanWanted = el.vSpan.valueAsNumber;
+    const win = verticalWindow();
+    setVerticalWindow(win ? win.center : 180, vSpanWanted);
+  });
+  el.vStepBtns.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      const win = verticalWindow();
+      setVerticalWindow((win ? win.center : 180) + Number(btn.dataset.vStep), vSpanWanted);
+    });
+  });
+  [el.scanVFrom, el.scanVTo].forEach(function (input) {
+    input.addEventListener("input", function () {
+      const win = verticalWindow();
+      if (win) { vSpanWanted = win.span; }
+      renderVerticalWindow();
+    });
   });
 
   [el.manualScanRadio, el.autoScanCheck].forEach(function (radio) {
@@ -1569,7 +1832,8 @@
     layout.panels[panel] = true;
     layout.sections[section] = true;
     saveLayout();
-    document.querySelector("[data-section='" + section + "']").scrollIntoView({ block: "nearest" });
+    const target = section === "pls-manual" ? el.manualScanBox : document.querySelector("[data-section='" + section + "']");
+    target.scrollIntoView({ block: "nearest" });
   }
 
   function bindSplitter(id, key, sizeAt, arrows) {

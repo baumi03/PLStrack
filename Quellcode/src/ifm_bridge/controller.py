@@ -8,9 +8,9 @@ import threading
 import time
 from collections import deque
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Deque, Dict, Iterator, List, Optional
+from typing import Any, Deque, Dict, Iterator, List, Optional, Tuple
 
 from ifm_bridge.ciddor import apply_air_compensation, compute_refractive_index
 from ifm_bridge.hal import (
@@ -40,6 +40,9 @@ ACTIVE_SEQUENCE_STATES = {
     SequenceState.PAUSED,
 }
 MAX_SCAN_REPETITIONS = 20
+# A planned run never starts late, e.g. after the computer woke up from sleep.
+MAX_PLAN_DELAY_S = 30.0
+MAX_PLAN_SPAN_S = 30 * 86400.0
 
 
 class ValidationError(ValueError):
@@ -52,6 +55,30 @@ class StateConflictError(RuntimeError):
 
 class HardwareIOError(RuntimeError):
     """Raised when a hardware backend call fails (HTTP 503)."""
+
+
+@dataclass
+class RunPlan:
+    """``total`` automatic runs at start, start + interval, ... (Unix time, seconds)."""
+
+    request: Dict[str, Any]  # arguments for start_sequence
+    cables_confirmed_utc: str
+    start_ts: float
+    interval_s: float  # 0 = single run
+    next_ts: float
+    total: int
+    started: int = 0
+    skipped: int = 0
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "start_ts": self.start_ts,
+            "interval_s": self.interval_s,
+            "next_ts": self.next_ts,
+            "total": self.total,
+            "started": self.started,
+            "skipped": self.skipped,
+        }
 
 
 class BridgeController:
@@ -155,6 +182,10 @@ class BridgeController:
         self._scan_attempt: int = 1
         self._pause_reason: str = ""
 
+        # Time plan for automatic runs. Emergency stop, abort and faults end it.
+        self._plan: Optional[RunPlan] = None
+        self._plan_message: str = ""
+
         # Project management (each project owns its own raw/runs & raw/manual tree)
         self._project_manager = ProjectManager(Path(self._config["data_dir"]))
         default_proj = self._project_manager.ensure_default_project()
@@ -234,6 +265,11 @@ class BridgeController:
             threading.Thread(
                 target=self._sequence_loop,
                 name="sequence-loop",
+                daemon=True,
+            ),
+            threading.Thread(
+                target=self._plan_loop,
+                name="plan-loop",
                 daemon=True,
             ),
         ]
@@ -582,6 +618,7 @@ class BridgeController:
                 self._sequence_state = SequenceState.FAULT_LATCHED
                 self._fault_state = fault_state
                 self._fault_detail = detail
+                self._end_plan_locked("Fehlersperre")
                 self._clear_active_run_locked()
 
         self._stop_scanner()
@@ -1031,6 +1068,8 @@ class BridgeController:
             return {
                 "scanner": scanner,
                 "pause_reason": self._pause_reason,
+                "plan": self._plan.to_dict() if self._plan is not None else None,
+                "plan_message": self._plan_message,
                 "sequence_state": self._sequence_state.value,
                 "fault_state": self._fault_state.value,
                 "fault_detail": self._fault_detail,
@@ -1087,6 +1126,7 @@ class BridgeController:
                 self._sequence_state = SequenceState.FAULT_LATCHED
                 self._fault_state = FaultState.ESTOP_TRIGGERED
                 self._fault_detail = detail
+                self._end_plan_locked("STOP")
                 self._clear_active_run_locked()
 
         self._stop_scanner()
@@ -1259,20 +1299,18 @@ class BridgeController:
             self._latest_stage = stage_status
         return self.get_status()
 
-    def start_sequence(
+    def _validate_run_request(
         self,
         target_color: str,
         operator: str,
         checklist_confirmed: bool,
-        target_id: Optional[str] = None,
-        calibration_ref_id: Optional[str] = None,
         steps_mm: Optional[List[float]] = None,
         auto_scan: bool = False,
         scan_settings: Optional[Dict[str, Any]] = None,
         scan_repetitions: int = 1,
         cables_confirmed: bool = False,
-    ) -> Dict[str, Any]:
-        """Validate safety checklist & limits, create non-overwritable run, and start HOMING."""
+    ) -> Tuple[List[float], Optional[ScanSettings]]:
+        """Return the steps (repetitions expanded) and scan settings (None = manual)."""
         if checklist_confirmed is not True:
             raise ValidationError("Pre-run safety checklist must be explicitly confirmed")
         if not isinstance(target_color, str) or target_color not in VALID_TARGET_COLORS:
@@ -1316,6 +1354,36 @@ class BridgeController:
                 raise ValidationError(str(exc)) from exc
             # Each repetition is a separate step: the evaluation keeps one row per step_idx.
             validated_steps = [s for s in validated_steps for _ in range(scan_repetitions)]
+        return validated_steps, settings
+
+    def start_sequence(
+        self,
+        target_color: str,
+        operator: str,
+        checklist_confirmed: bool,
+        target_id: Optional[str] = None,
+        calibration_ref_id: Optional[str] = None,
+        steps_mm: Optional[List[float]] = None,
+        auto_scan: bool = False,
+        scan_settings: Optional[Dict[str, Any]] = None,
+        scan_repetitions: int = 1,
+        cables_confirmed: bool = False,
+        plan: Optional[RunPlan] = None,
+    ) -> Dict[str, Any]:
+        """Validate safety checklist & limits, create non-overwritable run, and start HOMING.
+
+        ``plan`` is set only by the time plan; the run is refused if that plan has ended.
+        """
+        validated_steps, settings = self._validate_run_request(
+            target_color=target_color,
+            operator=operator,
+            checklist_confirmed=checklist_confirmed,
+            steps_mm=steps_mm,
+            auto_scan=auto_scan,
+            scan_settings=scan_settings,
+            scan_repetitions=scan_repetitions,
+            cables_confirmed=cables_confirmed,
+        )
 
         with self._state_lock:
             motion_generation = self._motion_generation
@@ -1327,6 +1395,8 @@ class BridgeController:
                 raise StateConflictError(
                     f"Cannot start sequence in state {self._sequence_state.value}"
                 )
+            if self._plan is not plan:
+                raise StateConflictError("Zuerst den laufenden Zeitplan beenden")
 
         try:
             with self._ifm_lock:
@@ -1356,8 +1426,10 @@ class BridgeController:
                 "device": self._scanner.to_dict()["info"],
                 "settings": asdict(settings),
                 "repetitions": scan_repetitions,
-                "cables_confirmed_utc": utc_now_iso(),
+                "cables_confirmed_utc": plan.cables_confirmed_utc if plan else utc_now_iso(),
             }
+            if plan is not None:
+                scanner_metadata["plan"] = plan.to_dict()
 
         try:
             storage = RunStorage.create_run(
@@ -1385,6 +1457,7 @@ class BridgeController:
                 or self._fault_state != FaultState.NONE
                 or self._stops_in_progress != 0
                 or self._motion_generation != motion_generation
+                or self._plan is not plan
             ):
                 raise StateConflictError("Messreihe nicht gestartet: STOP oder Fehler beim Start")
             self._run_storage = storage
@@ -1421,6 +1494,116 @@ class BridgeController:
             raise HardwareIOError(str(exc)) from exc
 
         return self.get_status()
+
+    # --- Time plan ---
+
+    def plan_sequence(
+        self, start_ts: Any, interval_min: Any, duration_min: Any, request: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """Plan automatic runs; ``request`` holds the arguments of :meth:`start_sequence`."""
+        start = self._validate_finite_float(start_ts, "Startzeit")
+        interval_s = 60.0 * self._validate_finite_float(interval_min, "Intervall")
+        duration_s = 60.0 * self._validate_finite_float(duration_min, "Gesamtdauer")
+        now = time.time()
+        if not now < start <= now + MAX_PLAN_SPAN_S:
+            raise ValidationError("Der Start muss in der Zukunft liegen, höchstens 30 Tage voraus")
+        if interval_s != 0.0:
+            if interval_s < 60.0:
+                raise ValidationError("Intervall: mindestens 1 Minute")
+            if not interval_s <= duration_s <= MAX_PLAN_SPAN_S:
+                raise ValidationError("Gesamtdauer: mindestens ein Intervall, höchstens 30 Tage")
+        if request.get("auto_scan") is not True:
+            raise ValidationError("Ein Zeitplan braucht automatische Scans („Automatik“)")
+        _, settings = self._validate_run_request(
+            **{k: v for k, v in request.items() if k not in ("target_id", "calibration_ref_id")}
+        )
+        assert self._scanner is not None
+        try:
+            self._scanner.require_ready(settings)
+        except ScannerError as exc:
+            raise StateConflictError(str(exc)) from exc
+
+        plan = RunPlan(
+            request=dict(request),
+            cables_confirmed_utc=utc_now_iso(),
+            start_ts=start,
+            interval_s=interval_s,
+            next_ts=start,
+            total=math.ceil(duration_s / interval_s - 1e-9) if interval_s else 1,
+        )
+        with self._state_lock:
+            if self._plan is not None:
+                raise StateConflictError("Zuerst den laufenden Zeitplan beenden")
+            if self._sequence_state != SequenceState.IDLE or self._fault_state != FaultState.NONE:
+                raise StateConflictError("Planen ist nur im Zustand „Bereit“ möglich")
+            self._plan = plan
+            self._plan_message = ""
+        _LOGGER.info("Time plan set: %d run(s), interval %.0f s", plan.total, interval_s)
+        return self.get_status()
+
+    def cancel_plan(self) -> Dict[str, Any]:
+        """End the time plan. A run that is already active continues."""
+        with self._state_lock:
+            if self._plan is None:
+                raise StateConflictError("Es ist kein Zeitplan aktiv")
+            self._end_plan_locked("von Hand beendet")
+        return self.get_status()
+
+    def _end_plan_locked(self, reason: str) -> None:
+        plan = self._plan
+        if plan is None:
+            return
+        self._plan = None
+        self._plan_message = (
+            f"Zeitplan beendet ({reason}): {plan.started} von {plan.total} Messreihen gestartet"
+            + (f", {plan.skipped} ausgelassen" if plan.skipped else "")
+        )
+        _LOGGER.info("%s", self._plan_message)
+
+    def _advance_plan_locked(self, plan: RunPlan) -> None:
+        done = plan.started + plan.skipped
+        if done >= plan.total:
+            self._end_plan_locked("letzter Termin erreicht")
+        else:
+            plan.next_ts = plan.start_ts + done * plan.interval_s
+
+    def _plan_loop(self) -> None:
+        while not self._stop_event.wait(0.1):
+            try:
+                self._step_plan()
+            except Exception:
+                _LOGGER.exception("Time plan failed")
+                with self._state_lock:
+                    self._end_plan_locked("interner Fehler")
+
+    def _step_plan(self) -> None:
+        with self._state_lock:
+            plan = self._plan
+            if plan is None or time.time() < plan.next_ts:
+                return
+            state = self._sequence_state
+            if state in ACTIVE_SEQUENCE_STATES or time.time() > plan.next_ts + MAX_PLAN_DELAY_S:
+                _LOGGER.warning("Planned run skipped (state %s)", state.value)
+                plan.skipped += 1
+                self._advance_plan_locked(plan)
+                return
+        try:
+            if state == SequenceState.COMPLETED:
+                self.reset_sequence()
+            self.start_sequence(**plan.request, plan=plan)
+        except (ValidationError, StateConflictError, HardwareIOError) as exc:
+            with self._state_lock:
+                if self._plan is plan:
+                    self._end_plan_locked(f"Start nicht möglich: {exc}")
+            return
+        with self._state_lock:
+            if self._plan is plan:
+                plan.started += 1
+                self._advance_plan_locked(plan)
+
+    def _require_no_plan_locked(self) -> None:
+        if self._plan is not None:
+            raise StateConflictError("Während eines Zeitplans nicht möglich")
 
     def confirm_scan(self, scan_id: str) -> Dict[str, Any]:
         """Confirm completed manual TLS scan in READY_FOR_TLS and verify post-scan stability."""
@@ -1478,6 +1661,38 @@ class BridgeController:
         """Disconnect the scanner in IDLE or while the run is paused."""
         return self._scanner_command("disconnect")
 
+    def control_scanner_head(
+        self, action: str, angle_deg: Any = None, cables_confirmed: bool = False
+    ) -> Dict[str, Any]:
+        """Align the scan head by hand: move, reference, hold or release."""
+        if self._scanner is None:
+            raise StateConflictError("Scanner ist auf 'Manuell' eingestellt")
+        angle = self._validate_finite_float(angle_deg, "angle_deg") if action == "move" else None
+        if action in ("move", "reference") and cables_confirmed is not True:
+            raise ValidationError("Kabel am drehenden Scankopf müssen bestätigt werden")
+        with self._state_lock:
+            if (
+                self._sequence_state not in (SequenceState.IDLE, SequenceState.COMPLETED)
+                or self._fault_state != FaultState.NONE
+            ):
+                raise StateConflictError("Ausrichten ist nur ohne laufende Messreihe möglich")
+            generation = self._motion_generation
+        try:
+            self._scanner.start_head_action(
+                action, angle, lambda: self._motion_permitted(generation)
+            )
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+        except ScannerError as exc:
+            raise StateConflictError(str(exc)) from exc
+        return self.get_status()
+
+    def stop_scanner_head(self) -> Dict[str, Any]:
+        """Stop a manual head rotation. Scans of a run are ended with the run instead."""
+        if self._scanner is not None:
+            self._scanner.request_head_stop()
+        return self.get_status()
+
     def _scanner_command(self, name: str) -> Dict[str, Any]:
         if self._scanner is None:
             raise StateConflictError("Scanner ist auf 'Manuell' eingestellt")
@@ -1498,6 +1713,7 @@ class BridgeController:
                 raise StateConflictError(
                     f"No active sequence to abort in state {self._sequence_state.value}"
                 )
+            self._end_plan_locked("Messreihe abgebrochen")
 
         with self._stop_interlock():
             try:
@@ -1760,6 +1976,7 @@ class BridgeController:
                     "Cannot create/switch project while a sequence is active "
                     f"(state={self._sequence_state.value})"
                 )
+            self._require_no_plan_locked()
         try:
             meta = self._project_manager.create_project(name=name, description=description)
         except ValueError as exc:
@@ -1783,6 +2000,7 @@ class BridgeController:
                     "Cannot switch project while a sequence is active "
                     f"(state={self._sequence_state.value})"
                 )
+            self._require_no_plan_locked()
         try:
             proj_dir = self._project_manager.get_project_dir(project_id)
         except (ValueError, FileNotFoundError) as exc:

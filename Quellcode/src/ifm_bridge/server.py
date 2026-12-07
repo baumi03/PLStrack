@@ -336,18 +336,24 @@ class BridgeRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/fault/acknowledge":
             return ctrl.acknowledge_fault()
         if path == "/api/sequence/start":
-            return ctrl.start_sequence(
-                target_color=payload.get("target_color", ""),
-                operator=payload.get("operator", ""),
-                checklist_confirmed=bool(payload.get("checklist_confirmed") is True),
-                target_id=payload.get("target_id"),
-                calibration_ref_id=payload.get("calibration_ref_id"),
-                steps_mm=payload.get("steps_mm"),
-                auto_scan=payload.get("auto_scan") is True,
-                scan_settings=payload.get("scan_settings"),
-                scan_repetitions=payload.get("scan_repetitions", 1),
+            return ctrl.start_sequence(**_run_request(payload))
+        if path == "/api/sequence/plan":
+            return ctrl.plan_sequence(
+                start_ts=payload.get("start_ts"),
+                interval_min=payload.get("interval_min", 0),
+                duration_min=payload.get("duration_min", 0),
+                request=_run_request(payload),
+            )
+        if path == "/api/sequence/plan/cancel":
+            return ctrl.cancel_plan()
+        if path == "/api/scanner/head":
+            return ctrl.control_scanner_head(
+                action=str(payload.get("action", "")),
+                angle_deg=payload.get("angle_deg"),
                 cables_confirmed=payload.get("cables_confirmed") is True,
             )
+        if path == "/api/scanner/head/stop":
+            return ctrl.stop_scanner_head()
         if path == "/api/sequence/resume":
             return ctrl.resume_sequence(cables_confirmed=payload.get("cables_confirmed") is True)
         if path == "/api/scanner/connect":
@@ -363,6 +369,22 @@ class BridgeRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/sequence/reset":
             return ctrl.reset_sequence()
         raise KeyError(path)
+
+
+def _run_request(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Arguments of ``start_sequence`` from a request body."""
+    return {
+        "target_color": payload.get("target_color", ""),
+        "operator": payload.get("operator", ""),
+        "checklist_confirmed": payload.get("checklist_confirmed") is True,
+        "target_id": payload.get("target_id"),
+        "calibration_ref_id": payload.get("calibration_ref_id"),
+        "steps_mm": payload.get("steps_mm"),
+        "auto_scan": payload.get("auto_scan") is True,
+        "scan_settings": payload.get("scan_settings"),
+        "scan_repetitions": payload.get("scan_repetitions", 1),
+        "cables_confirmed": payload.get("cables_confirmed") is True,
+    }
 
 
 def is_frozen_executable() -> bool:
@@ -439,6 +461,8 @@ def _apply_settings(srv: BridgeHTTPServer, payload: Dict[str, Any]) -> Dict[str,
     status = srv.controller.get_status()
     if status.get("sequence_state") != "IDLE":
         raise StateConflictError("Einstellungen können nur im Zustand IDLE geändert werden.")
+    if status.get("plan") is not None:
+        raise StateConflictError("Zuerst den laufenden Zeitplan beenden.")
 
     new_cfg: Dict[str, Any] = dict(srv.config)
     for key in _EDITABLE_SETTING_KEYS:

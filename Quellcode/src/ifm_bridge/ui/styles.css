@@ -317,6 +317,7 @@ body {
 
 .banner-danger { background: var(--danger-soft); border: 2px solid var(--danger-fill); }
 .banner-fault { background: var(--warning-soft); border: 2px solid var(--warning-fill); }
+.banner-plan { background: var(--primary-soft); border: 2px solid var(--primary); }
 .banner-warn { background: var(--warning-soft); border: 1px solid var(--warning-fill); margin: 0; padding: 0.3rem 0.6rem; }
 
 .statusbar {
@@ -546,7 +547,7 @@ body {
 .btn-drive { background: var(--primary); }
 .btn.btn-drive { font-size: 1.15rem; line-height: 1.2; }
 .btn.btn-drive-stop { background: var(--danger-fill); font-weight: 700; padding-inline: 0.2rem; }
-.btn.btn-drive-stop:hover { background: var(--danger-dark); }
+.btn.btn-drive-stop:hover:not(:disabled) { background: var(--danger-dark); }
 .btn.btn-drive.is-active { background: var(--success-fill); box-shadow: 0 0 0 2px var(--success-soft); }
 
 .pos-row {
@@ -574,6 +575,19 @@ body {
   accent-color: var(--primary);
   cursor: pointer;
 }
+
+/* Ausrichtung des Scankopfs und Zeitplan */
+.align-group { margin: 0 0 0.7rem; padding: 0 0 0.1rem; border: none; min-width: 0; }
+.align-group legend { padding: 0; margin-bottom: 0.3rem; font-size: 0.78rem; font-weight: 600; }
+.section .align-group .check-line { margin: 0 0 0.45rem; }
+.align-group .range-slider { margin-bottom: 0.2rem; }
+.align-group:disabled { opacity: 0.6; }
+#plan-box { margin-top: 0.7rem; }
+#plan-summary { margin: 0.4rem 0; }
+.head-lock { color: var(--warning); }
+.col-left .drive-bar .btn { padding-inline: 0.1rem; }
+.col-left .btn-secondary[aria-pressed="true"] { background: var(--primary-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.v-window { align-self: center; text-align: center; font-size: 0.76rem; font-weight: 600; white-space: nowrap; }
 
 /* Live-Messung */
 .run-meta {
@@ -749,6 +763,7 @@ body {
 input[type="text"],
 input[type="number"],
 input[type="password"],
+input[type="datetime-local"],
 select,
 textarea {
   padding: 0.32rem 0.45rem;

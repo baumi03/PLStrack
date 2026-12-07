@@ -25,6 +25,9 @@ _LOGGER = logging.getLogger("ifm_bridge.scanner")
 # (same rule as PLSmon). Repeated reports of one revision are not counted.
 IDLE_REVISIONS_REQUIRED = 3
 
+HEAD_ACTIONS = ("move", "reference", "hold", "release")
+HEAD_TOLERANCE_DEG = 0.05
+
 
 class ScannerError(HardwareError):
     """Scanner communication or scan integrity error."""
@@ -100,6 +103,20 @@ class ScannerStatus:
 
 
 @dataclass(frozen=True)
+class HeadStatus:
+    """Horizontal motor of the scan head. ``angle_deg`` is None without motor reference.
+
+    There is no vertical counterpart: the mirror always turns fully, only the recorded
+    vertical window can be chosen (see :class:`ScanSettings`).
+    """
+
+    angle_deg: Optional[float]
+    moving: bool
+    referenced: bool
+    holding: bool
+
+
+@dataclass(frozen=True)
 class ScanResult:
     """Scanner-side result after finalizing a recording."""
 
@@ -131,6 +148,20 @@ class ScannerBackend(Protocol):
 
     def copy_scan(self, result: ScanResult, target_dir: Path) -> Path: ...
 
+    def read_head(self) -> HeadStatus: ...
+
+    def move_head(self, angle_deg: float) -> None:
+        """Start turning to an absolute motor angle; returns without waiting."""
+        ...
+
+    def reference_head(self) -> None:
+        """Start the motor reference run; returns without waiting."""
+        ...
+
+    def hold_head(self, enabled: bool) -> None:
+        """Actively hold the current angle or release the motor."""
+        ...
+
 
 @dataclass(frozen=True)
 class ScanJob:
@@ -159,7 +190,7 @@ class _StopRequested(Exception):
 
 
 class ScanRunner:
-    """Owns the scanner backend and runs at most one scan job in a worker thread."""
+    """Owns the scanner backend; one worker thread runs a scan job or turns the head."""
 
     def __init__(
         self,
@@ -169,6 +200,7 @@ class ScanRunner:
         start_timeout_s: float = 60.0,
         scan_timeout_s: float = 1800.0,
         copy_timeout_s: float = 900.0,
+        head_timeout_s: float = 180.0,
     ) -> None:
         self.mode = mode
         self._backend = backend
@@ -176,12 +208,16 @@ class ScanRunner:
         self._start_timeout_s = start_timeout_s
         self._scan_timeout_s = scan_timeout_s
         self._copy_timeout_s = copy_timeout_s
+        self._head_timeout_s = head_timeout_s
         # _lock protects the fields below and is never held during scanner I/O.
         self._lock = threading.Lock()
         # _io_lock serializes operator commands (connect/disconnect/ready check).
         self._io_lock = threading.Lock()
         self._info: Optional[ScannerInfo] = None
         self._job = ScanJob()
+        self._head: Optional[HeadStatus] = None
+        self._head_action = ""  # running head action, "" = none
+        self._head_error = ""
         self._thread: Optional[threading.Thread] = None
         self._stop = threading.Event()
 
@@ -191,8 +227,11 @@ class ScanRunner:
         with self._io_lock:
             self._require_not_busy()
             info = self._backend.connect()
+            head = self._backend.read_head()
             with self._lock:
                 self._info = info
+                self._head = head
+                self._head_error = ""
         _LOGGER.info("Scanner connected: %s %s", info.model, info.serial_number)
 
     def disconnect(self) -> None:
@@ -222,6 +261,101 @@ class ScanRunner:
                 raise ScannerError(f"Auflösung nicht verfügbar: {settings.resolution!r}")
             if settings.quality not in info.qualities:
                 raise ScannerError(f"Qualität nicht verfügbar: {settings.quality!r}")
+
+    # --- Manual head alignment ---
+
+    def start_head_action(
+        self, action: str, angle_deg: Optional[float], permitted: Callable[[], bool]
+    ) -> None:
+        """Turn, reference, hold or release the head in the worker thread.
+
+        ``permitted`` has the same meaning as in :meth:`start`.
+        """
+        if action not in HEAD_ACTIONS:
+            raise ValueError(f"Unbekannter Motorbefehl: {action!r}")
+        if action == "move" and (angle_deg is None or not 0.0 <= angle_deg <= 360.0):
+            raise ValueError("Horizontalwinkel: 0 bis 360° erforderlich")
+        with self._io_lock, self._lock:
+            if not permitted():
+                raise ScannerError("Motorbefehl verworfen: STOP wurde ausgelöst")
+            if self._busy_locked():
+                raise ScannerError("Scanner ist noch beschäftigt")
+            if self._info is None or self._head is None:
+                raise ScannerError("Scanner ist nicht verbunden")
+            if action in ("move", "hold") and not self._head.referenced:
+                raise ScannerError("Keine Motorreferenz: zuerst die Referenzfahrt starten")
+            self._stop = threading.Event()
+            self._head_action = action
+            self._head_error = ""
+            self._thread = threading.Thread(
+                target=self._run_head,
+                args=(action, angle_deg, self._stop),
+                name="scan-head",
+                daemon=True,
+            )
+            self._thread.start()
+
+    def request_head_stop(self) -> None:
+        """Stop a manual rotation only; a scan job is left alone."""
+        with self._lock:
+            if self._head_action:
+                self._stop.set()
+
+    def _run_head(self, action: str, angle_deg: Optional[float], stop: threading.Event) -> None:
+        error = ""
+        try:
+            self._turn_head(action, angle_deg, stop)
+        except _StopRequested:
+            error = "Drehung durch STOP abgebrochen"
+        except Exception as exc:
+            _LOGGER.error("Scan head action %s failed: %s", action, exc)
+            error = str(exc)
+        if error and not self._stop_scanner():
+            error += " – Scannerzustand unbekannt"
+            self._mark_disconnected()
+        self._refresh_head()
+        with self._lock:
+            self._head_error = error
+            self._head_action = ""
+
+    def _turn_head(self, action: str, angle_deg: Optional[float], stop: threading.Event) -> None:
+        if stop.is_set():
+            raise _StopRequested
+        if action in ("hold", "release"):
+            self._backend.hold_head(action == "hold")
+            if self._backend.read_head().holding != (action == "hold"):
+                raise ScannerError("Halten oder Freigeben vom Scanner nicht bestätigt")
+            return
+        if action == "reference":
+            self._backend.reference_head()
+        else:
+            assert angle_deg is not None
+            self._backend.move_head(angle_deg)
+        deadline = time.monotonic() + self._head_timeout_s
+        while True:
+            if stop.wait(min(self._poll_s, 0.2)):
+                raise _StopRequested
+            head = self._backend.read_head()
+            with self._lock:
+                self._head = head
+            if not head.moving:
+                break
+            if time.monotonic() > deadline:
+                raise ScannerError("Drehung nicht innerhalb des Zeitlimits beendet")
+        if not head.referenced or head.angle_deg is None:
+            raise ScannerError("Motorreferenz vom Scanner nicht bestätigt")
+        if angle_deg is not None and abs(head.angle_deg - angle_deg) > HEAD_TOLERANCE_DEG:
+            raise ScannerError(f"Zielwinkel nicht erreicht (Ist {head.angle_deg:.3f}°)")
+
+    def _refresh_head(self) -> None:
+        """Update the displayed angle; without an answer it counts as unknown."""
+        try:
+            head: Optional[HeadStatus] = self._backend.read_head()
+        except Exception as exc:
+            _LOGGER.warning("Scan head position not available: %s", exc)
+            head = None
+        with self._lock:
+            self._head = head
 
     # --- Scan jobs ---
 
@@ -300,6 +434,8 @@ class ScanRunner:
     def to_dict(self) -> Dict[str, Any]:
         with self._lock:
             info, job, busy = self._info, self._job, self._busy_locked()
+            head = self._head if info is not None else None
+            action, error = self._head_action, self._head_error
         return {
             "mode": self.mode,
             "connected": info is not None,
@@ -311,17 +447,25 @@ class ScanRunner:
                 "detail": job.detail,
                 "standstill_confirmed": job.standstill_confirmed,
             },
+            "head": {
+                "angle_deg": head.angle_deg if head else None,
+                "moving": bool(head and head.moving),
+                "referenced": bool(head and head.referenced),
+                "holding": bool(head and head.holding),
+                "action": action,
+                "error": error,
+            },
         }
 
     # --- Internals ---
 
     def _busy_locked(self) -> bool:
-        return not self._job.finished
+        return not self._job.finished or self._head_action != ""
 
     def _require_not_busy(self) -> None:
         with self._lock:
             if self._busy_locked():
-                raise ScannerError("Scanner ist noch mit einem Scan beschäftigt")
+                raise ScannerError("Scanner ist noch beschäftigt")
 
     def _mark_disconnected(self) -> None:
         with self._lock:
@@ -366,6 +510,7 @@ class ScanRunner:
             final.update(
                 phase=ScanPhase.FAILED, detail=f"Scan-Protokoll nicht gespeichert: {exc}"
             )
+        self._refresh_head()  # a scan turns the head as well
         self._update(**final)
 
     def _stop_scanner(self) -> bool:
@@ -449,14 +594,22 @@ class MockScannerBackend:
     It writes clearly marked simulation files, never files that look like real scans.
     """
 
-    def __init__(self, scan_duration_s: float = 4.0) -> None:
+    def __init__(self, scan_duration_s: float = 4.0, head_speed_deg_s: float = 30.0) -> None:
         self.scan_duration_s = scan_duration_s
+        self.head_speed_deg_s = head_speed_deg_s
         self._lock = threading.Lock()
         self._connected = False
         self._revision = 0
         self._scan_started: Optional[float] = None
         self._scan_name = ""
         self._settings: Optional[ScanSettings] = None
+        # Simulated head: after power-on the motor has no reference.
+        self._head_angle = 143.672
+        self._head_target = self._head_angle
+        self._head_time = 0.0
+        self._head_referencing = False
+        self._head_referenced = False
+        self._head_holding = False
         # Fault injection
         self.connection_lost = False
         self.never_starts = False
@@ -501,7 +654,8 @@ class MockScannerBackend:
     def read_status(self) -> ScannerStatus:
         with self._lock:
             self._check()
-            active = self._active()
+            self._advance_head()
+            active = self._active() or self._head_angle != self._head_target
             if active or not self.frozen_revision:
                 self._revision += 1
             return ScannerStatus(revision=self._revision, active=active)
@@ -511,6 +665,7 @@ class MockScannerBackend:
             self._check()
             if self._active():
                 raise ScannerError("Scan läuft bereits (Simulation)")
+            self._head_angle = self._head_target = settings.hz_to_deg  # where the scan ends
             self._scan_name = scan_name
             self._settings = settings
             self._scan_started = time.monotonic()
@@ -542,7 +697,53 @@ class MockScannerBackend:
             if self.stop_unconfirmed:
                 return False
             self._scan_started = None
+            self._advance_head()
+            self._head_target = self._head_angle
+            self._head_referencing = False
             return True
+
+    def _advance_head(self) -> None:
+        now = time.monotonic()
+        step = self.head_speed_deg_s * (now - self._head_time)
+        self._head_time = now
+        delta = self._head_target - self._head_angle
+        if abs(delta) > step:
+            self._head_angle += math.copysign(step, delta)
+            return
+        self._head_angle = self._head_target
+        if self._head_referencing:
+            self._head_referencing = False
+            self._head_referenced = True
+
+    def read_head(self) -> HeadStatus:
+        with self._lock:
+            self._check()
+            self._advance_head()
+            return HeadStatus(
+                angle_deg=round(self._head_angle, 3) if self._head_referenced else None,
+                moving=self._head_angle != self._head_target,
+                referenced=self._head_referenced,
+                holding=self._head_holding,
+            )
+
+    def move_head(self, angle_deg: float) -> None:
+        with self._lock:
+            self._check()
+            self._advance_head()
+            self._head_target = angle_deg
+
+    def reference_head(self) -> None:
+        with self._lock:
+            self._check()
+            self._advance_head()
+            self._head_referenced = False
+            self._head_referencing = True
+            self._head_target = 0.0
+
+    def hold_head(self, enabled: bool) -> None:
+        with self._lock:
+            self._check()
+            self._head_holding = enabled
 
     def copy_scan(self, result: ScanResult, target_dir: Path) -> Path:
         time.sleep(self.copy_delay_s)

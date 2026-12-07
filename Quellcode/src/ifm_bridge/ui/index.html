@@ -147,6 +147,12 @@
     </div>
   </div>
 
+  <div id="plan-banner" class="banner banner-plan hidden" role="status">
+    <div><strong>ZEITPLAN AKTIV:</strong> <span id="plan-banner-text">–</span><br>
+    LK5Control muss geöffnet und der PC wach bleiben.</div>
+    <button id="plan-cancel-btn" type="button" class="btn btn-warning">Zeitplan beenden</button>
+  </div>
+
   <div id="workspace" class="workspace">
     <aside id="col-left" class="col-left">
       <section id="panel-stage" class="dock dock-settings" aria-label="Motorschlitteneinstellungen">
@@ -175,7 +181,7 @@
           </details>
 
           <details class="section" data-section="stage-auto">
-            <summary>Automatische Steuerung</summary>
+            <summary>Automatisierte Messreihe</summary>
             <div class="form-grid">
               <label class="wide">Sollpositionen [mm] (<span id="steps-range">0–4500</span>, kommagetrennt)
                 <textarea id="steps-input" rows="2">0, 500, 1000, 1500, 2000, 2500, 3000, 3500, 4000, 4500</textarea>
@@ -200,7 +206,54 @@
         <div class="dock-head"><h2>PLS-Einstellungen</h2><span id="scanner-sim-tag" class="badge badge-warn hidden">Simulation</span></div>
         <div class="dock-body">
           <details class="section" data-section="pls-manual">
-            <summary>Manuelle Steuerung</summary>
+            <summary>Manuelle Steuerung <span id="head-info" class="summary-info">–</span></summary>
+            <p id="head-lock" class="hint-inline head-lock">–</p>
+            <fieldset id="head-controls" class="align-group">
+              <legend>Horizontale Ausrichtung</legend>
+              <label class="check-line">
+                <input id="head-cables-check" type="checkbox">
+                <span>Kabel am Scankopf sind frei, er darf sich drehen.</span>
+              </label>
+              <div class="drive-bar">
+                <button type="button" class="btn btn-primary" data-head-step="-10">&minus;10°</button>
+                <button type="button" class="btn btn-primary" data-head-step="-1">&minus;1°</button>
+                <button id="head-stop-btn" type="button" class="btn btn-drive-stop" title="Drehung des Scankopfs anhalten">STOP</button>
+                <button type="button" class="btn btn-primary" data-head-step="1">+1°</button>
+                <button type="button" class="btn btn-primary" data-head-step="10">+10°</button>
+              </div>
+              <input id="head-slider" class="range-slider" type="range" min="0" max="360" step="1" value="0" aria-label="Zielwinkel horizontal" title="Wählt nur das Ziel. Gedreht wird erst mit „Anfahren“.">
+              <div class="pos-row">
+                <label>Ziel [°]<input id="head-target" type="number" min="0" max="360" step="0.001" value="0"></label>
+                <button id="head-move-btn" type="button" class="btn btn-primary">Anfahren</button>
+                <button id="head-ref-btn" type="button" class="btn btn-secondary" title="Referenzfahrt des Horizontalmotors. Der Scankopf dreht sich.">Referenzfahrt</button>
+              </div>
+              <div class="pos-row">
+                <button id="head-hold-btn" type="button" class="btn btn-secondary" aria-pressed="false" title="Aktuellen Winkel aktiv halten oder den Motor freigeben">Halten</button>
+                <button id="head-from-btn" type="button" class="btn btn-secondary" title="Aktuellen Winkel als Beginn des horizontalen Scanbereichs übernehmen">Als „von“</button>
+                <button id="head-to-btn" type="button" class="btn btn-secondary" title="Aktuellen Winkel als Ende des horizontalen Scanbereichs übernehmen">Als „bis“</button>
+              </div>
+            </fieldset>
+
+            <fieldset id="v-controls" class="align-group">
+              <legend>Vertikale Ausrichtung</legend>
+              <p class="hint-inline">Der Spiegel dreht immer ganz herum. Eingestellt wird der Ausschnitt, den der nächste automatische Scan aufnimmt.</p>
+              <div class="drive-bar">
+                <button type="button" class="btn btn-primary" data-v-step="-10">&minus;10°</button>
+                <button type="button" class="btn btn-primary" data-v-step="-1">&minus;1°</button>
+                <output id="v-window-text" class="v-window">–</output>
+                <button type="button" class="btn btn-primary" data-v-step="1">+1°</button>
+                <button type="button" class="btn btn-primary" data-v-step="10">+10°</button>
+              </div>
+              <div class="step-slider">
+                <label for="v-center">Mitte</label><output id="v-center-text" for="v-center">–</output>
+                <input id="v-center" class="range-slider" type="range" min="1" max="359" step="1" value="180">
+              </div>
+              <div class="step-slider">
+                <label for="v-span">Öffnung</label><output id="v-span-text" for="v-span">–</output>
+                <input id="v-span" class="range-slider" type="range" min="2" max="360" step="2" value="320">
+              </div>
+            </fieldset>
+
             <div id="manual-scan-box" class="scan-box">
               <label for="scan-id-input">TLS-Scan-ID</label>
               <input id="scan-id-input" type="text" placeholder="z. B. SCAN_001">
@@ -210,7 +263,7 @@
           </details>
 
           <details class="section" data-section="pls-auto">
-            <summary>Automatische Steuerung</summary>
+            <summary>Automatisierte Messreihe</summary>
             <p id="auto-scan-hint" class="hint-inline">–</p>
             <div class="form-grid auto-scan-fields">
               <label>Scans je Position<input id="scan-repetitions" type="number" min="1" max="20" step="1" value="1"></label>
@@ -219,6 +272,16 @@
               <input id="cables-check" type="checkbox">
               <span>Kabel am drehenden Scankopf sind frei, der Not-Aus ist in Griffweite und eine Person bleibt im Raum.</span>
             </label>
+            <fieldset id="plan-box" class="align-group hidden">
+              <legend>Zeitplan</legend>
+              <div class="form-grid">
+                <label class="wide">Start (Datum, Uhrzeit)<input id="plan-start" type="datetime-local"></label>
+                <label>Wiederholen alle [min]<input id="plan-interval" type="number" min="1" step="1" placeholder="einmalig"></label>
+                <label>Gesamtdauer [h]<input id="plan-duration" type="number" min="0.1" step="0.5" placeholder="–"></label>
+              </div>
+              <p id="plan-summary" class="hint-inline">–</p>
+              <button id="plan-set-btn" type="button" class="btn btn-primary">Messreihe planen</button>
+            </fieldset>
           </details>
 
           <details class="section" data-section="pls-params">
