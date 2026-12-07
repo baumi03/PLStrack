@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 from dataclasses import asdict, dataclass
@@ -60,7 +61,10 @@ class InterferometerSample:
 
     def to_dict(self) -> Dict[str, object]:
         """Serialize dataclass fields to a JSON-friendly dictionary."""
-        return asdict(self)
+        return {
+            k: (None if isinstance(v, float) and not math.isfinite(v) else v)
+            for k, v in asdict(self).items()
+        }
 
 
 @dataclass
@@ -76,7 +80,10 @@ class EnvSample:
 
     def to_dict(self) -> Dict[str, object]:
         """Serialize dataclass fields to a JSON-friendly dictionary."""
-        return asdict(self)
+        return {
+            k: (None if isinstance(v, float) and not math.isfinite(v) else v)
+            for k, v in asdict(self).items()
+        }
 
 
 @dataclass
@@ -92,7 +99,10 @@ class StageStatus:
 
     def to_dict(self) -> Dict[str, object]:
         """Serialize dataclass fields to a JSON-friendly dictionary."""
-        return asdict(self)
+        return {
+            k: (None if isinstance(v, float) and not math.isfinite(v) else v)
+            for k, v in asdict(self).items()
+        }
 
 
 class InterferometerBackend(Protocol):

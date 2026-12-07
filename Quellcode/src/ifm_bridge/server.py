@@ -6,6 +6,7 @@ import argparse
 import hmac
 import json
 import logging
+import math
 import os
 import secrets
 import struct
@@ -53,6 +54,19 @@ _CONTENT_TYPES: Dict[str, str] = {
 }
 
 
+def _sanitize_json_value(value: Any) -> Any:
+    """Recursively replace non-finite floats (NaN/Inf) with None for RFC 8259 JSON."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {k: _sanitize_json_value(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_sanitize_json_value(v) for v in value]
+    if isinstance(value, tuple):
+        return [_sanitize_json_value(v) for v in value]
+    return value
+
+
 class BridgeHTTPServer(ThreadingHTTPServer):
     """Threaded HTTP server holding controller and Bearer session token state."""
 
@@ -88,7 +102,8 @@ class BridgeRequestHandler(BaseHTTPRequestHandler):
         _LOGGER.debug("%s - %s", self.address_string(), format % args)
 
     def _send_json(self, status: int, payload: Dict[str, Any]) -> None:
-        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        sanitized = _sanitize_json_value(payload)
+        body = json.dumps(sanitized, ensure_ascii=False, allow_nan=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))

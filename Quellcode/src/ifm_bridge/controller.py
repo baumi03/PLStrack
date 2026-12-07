@@ -143,6 +143,7 @@ class BridgeController:
 
         # Background polling & state threads
         self._ifm_connected: bool = False
+        self._ifm_ever_connected: bool = False
         self._stage_connected: bool = False
         self._last_pushed_env: Optional[tuple] = None
         self._stop_event = threading.Event()
@@ -153,6 +154,16 @@ class BridgeController:
         """Connect hardware backends and start background polling/sequence threads."""
         if self._started:
             return
+        try:
+            with self._stage_lock:
+                self._stage.connect()
+                initial_stage = self._stage.read_status()
+        except HardwareError as exc:
+            raise HardwareIOError(str(exc)) from exc
+
+        initial_ifm: Optional[InterferometerSample] = None
+        initial_env: Optional[EnvSample] = None
+        ifm_connected = False
         try:
             with self._ifm_lock:
                 self._ifm.connect()
@@ -165,19 +176,25 @@ class BridgeController:
                         initial_env.rh_pct,
                     )
                     initial_ifm, initial_env = self._read_ifm_and_env_locked()
-            with self._stage_lock:
-                self._stage.connect()
-                initial_stage = self._stage.read_status()
+            ifm_connected = True
         except HardwareError as exc:
-            raise HardwareIOError(str(exc)) from exc
+            _LOGGER.warning(
+                "Interferometer connect failed (%s); continuing in stage-only mode",
+                exc,
+            )
+            try:
+                initial_env = self._env.read_environment()
+            except Exception:
+                initial_env = None
 
         with self._state_lock:
             self._latest_ifm = initial_ifm
             self._latest_env = initial_env
             self._latest_stage = initial_stage
-            self._ifm_connected = True
+            self._ifm_connected = ifm_connected
+            self._ifm_ever_connected = ifm_connected
             self._stage_connected = True
-            self._ifm_sample_seq = 1
+            self._ifm_sample_seq = 1 if ifm_connected else 0
 
         self._stop_event.clear()
         self._threads = [
@@ -262,7 +279,11 @@ class BridgeController:
             source_mode=env_sample.source_mode,
         )
 
-        if not sample.is_air_compensated and not self._dll_returns_compensated_air:
+        if (
+            not sample.is_air_compensated
+            and not self._dll_returns_compensated_air
+            and math.isfinite(sample.distance_mm)
+        ):
             compensated_distance = apply_air_compensation(sample.distance_mm, n_air)
             normalized_ifm = InterferometerSample(
                 timestamp_utc=sample.timestamp_utc,
@@ -358,6 +379,11 @@ class BridgeController:
         stop_stage: bool = True,
     ) -> None:
         """Stop stage (if requested) and latch FAULT_LATCHED with optional ABORTED row."""
+        with self._state_lock:
+            if self._sequence_state == SequenceState.FAULT_LATCHED:
+                # Already latched: avoid spamming emergency_stop() on every poll tick.
+                return
+
         if stop_stage:
             try:
                 with self._stage_lock:
@@ -391,8 +417,33 @@ class BridgeController:
 
     def _ifm_poll_loop(self) -> None:
         interval = 1.0 / max(1.0, self._ifm_poll_hz)
+        reconnect_interval = 3.0
+        last_reconnect_attempt = 0.0
         while not self._stop_event.is_set():
             started = time.monotonic()
+            with self._state_lock:
+                stage_only_wait = not self._ifm_connected and not self._ifm_ever_connected
+            if stage_only_wait:
+                if started - last_reconnect_attempt >= reconnect_interval:
+                    last_reconnect_attempt = started
+                    try:
+                        with self._ifm_lock:
+                            self._ifm.connect()
+                            ifm_sample, env_sample = self._read_ifm_and_env_locked()
+                        with self._state_lock:
+                            self._ifm_connected = True
+                            self._ifm_ever_connected = True
+                            self._latest_ifm = ifm_sample
+                            self._latest_env = env_sample
+                            self._ifm_sample_seq += 1
+                        _LOGGER.info(
+                            "Interferometer connected dynamically; leaving stage-only mode"
+                        )
+                    except Exception:
+                        pass
+                self._stop_event.wait(min(0.5, reconnect_interval))
+                continue
+
             try:
                 with self._ifm_lock:
                     ifm_sample, env_sample = self._read_ifm_and_env_locked()
@@ -775,7 +826,7 @@ class BridgeController:
         return self.get_status()
 
     def acknowledge_fault(self) -> Dict[str, Any]:
-        """Clear FAULT_LATCHED and return controller to IDLE (and clear Phytron initiator/status)."""
+        """Clear FAULT_LATCHED, return to IDLE, and clear Phytron initiator/status."""
         with self._state_lock:
             if self._sequence_state != SequenceState.FAULT_LATCHED:
                 raise StateConflictError("No latched fault to acknowledge")
@@ -804,6 +855,10 @@ class BridgeController:
     def zero_interferometer(self) -> Dict[str, Any]:
         """Zero the interferometer in IDLE; latches BEAM_LOST if beam is currently invalid."""
         with self._state_lock:
+            if not self._ifm_connected:
+                raise StateConflictError(
+                    "Interferometer ist nicht verbunden (Nur-Motor-Modus aktiv)"
+                )
             if self._sequence_state != SequenceState.IDLE or self._fault_state != FaultState.NONE:
                 raise StateConflictError(
                     f"Cannot zero interferometer in state {self._sequence_state.value}"
@@ -963,6 +1018,10 @@ class BridgeController:
             validated_steps.append(step_val)
 
         with self._state_lock:
+            if not self._ifm_connected:
+                raise StateConflictError(
+                    "Interferometer ist nicht verbunden (Nur-Motor-Modus aktiv)"
+                )
             if self._sequence_state != SequenceState.IDLE or self._fault_state != FaultState.NONE:
                 raise StateConflictError(
                     f"Cannot start sequence in state {self._sequence_state.value}"
@@ -1133,22 +1192,30 @@ class BridgeController:
         if not (0.0 <= rh_val <= 100.0):
             raise ValidationError("rh_pct must be between 0.0 and 100.0 %")
 
+        with self._state_lock:
+            ifm_connected = self._ifm_connected
+
         try:
             with self._ifm_lock:
                 env_setter = getattr(self._env, "set_environment", None)
                 if callable(env_setter):
                     env_setter(t_val, p_val, rh_val)
-                ifm_updater = getattr(self._ifm, "update_environment", None)
-                if callable(ifm_updater):
-                    ifm_updater(t_val, p_val, rh_val)
-                ifm_sample, env_sample = self._read_ifm_and_env_locked()
+                if ifm_connected:
+                    ifm_updater = getattr(self._ifm, "update_environment", None)
+                    if callable(ifm_updater):
+                        ifm_updater(t_val, p_val, rh_val)
+                    ifm_sample, env_sample = self._read_ifm_and_env_locked()
+                else:
+                    ifm_sample = None
+                    env_sample = self._env.read_environment()
         except HardwareError as exc:
             raise HardwareIOError(str(exc)) from exc
 
         with self._state_lock:
-            self._latest_ifm = ifm_sample
+            if ifm_sample is not None:
+                self._latest_ifm = ifm_sample
+                self._ifm_sample_seq += 1
             self._latest_env = env_sample
-            self._ifm_sample_seq += 1
 
         _LOGGER.info(
             "Updated ambient environment: T=%.2f C, p=%.2f hPa, RH=%.1f %%, n_air=%.8f",
@@ -1233,6 +1300,10 @@ class BridgeController:
     def record_manual_measurement(self, label: str = "") -> Dict[str, Any]:
         """Take an immediate single-point snapshot (IFM + Stage + Env) and log to CSV."""
         with self._state_lock:
+            if not self._ifm_connected:
+                raise StateConflictError(
+                    "Interferometer ist nicht verbunden (Nur-Motor-Modus aktiv)"
+                )
             if self._sequence_state != SequenceState.IDLE or self._fault_state != FaultState.NONE:
                 raise StateConflictError(
                     "Manual measurement is only permitted in IDLE without active fault, "

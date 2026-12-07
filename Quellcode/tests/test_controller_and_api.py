@@ -14,8 +14,14 @@ from typing import Any, Callable, Dict, Optional, Tuple
 import pytest
 
 from ifm_bridge.ciddor import apply_air_compensation, compute_refractive_index
-from ifm_bridge.controller import BridgeController
-from ifm_bridge.hal import FaultState, MockBackend, SequenceState
+from ifm_bridge.controller import BridgeController, StateConflictError
+from ifm_bridge.hal import (
+    FaultState,
+    HardwareError,
+    InterferometerSample,
+    MockBackend,
+    SequenceState,
+)
 from ifm_bridge.server import BridgeHTTPServer, create_server
 from ifm_bridge.storage import CSV_COLUMNS, RunStorage, configure_logging
 
@@ -577,3 +583,81 @@ def test_full_three_point_e2e_run_reset_storage_and_abort(tmp_path: Path) -> Non
         assert abort_rows[0]["n_air_post"] == ""
     finally:
         _stop_live_server(server, thread, ctrl)
+
+
+def test_status_api_sanitizes_nan_and_fault_latch_stops_stage_only_once(tmp_path: Path) -> None:
+    """NaN IFM samples must produce valid JSON (null) and active limit must not spam ESTOP."""
+    server, thread, url, ctrl, mock = _start_live_server(tmp_path)
+    token = server.session_token
+    try:
+        # Simulate laser-off NaN readings produced continuously by the IFM backend
+        with mock._ifm_lock:
+            mock._zero_origin_mm = float("nan")
+        _wait_until(
+            lambda: (
+                ctrl._latest_ifm is not None
+                and ctrl._latest_ifm.distance_mm != ctrl._latest_ifm.distance_mm
+            )
+        )
+
+        code, status = _http_json(url, "GET", "/api/status", token)
+        assert code == 200
+        assert status["ifm"]["distance_mm"] is None
+        assert status["ifm"]["raw_value"] is None
+
+        # Trigger persistent hardware limit switch -> emergency_stop must fire only once
+        before_estops = mock.estop_count
+        mock.inject_limit_hit(True)
+        _wait_until(
+            lambda: ctrl.get_status()["sequence_state"] == SequenceState.FAULT_LATCHED.value
+        )
+        time.sleep(0.15)
+        assert mock.estop_count == before_estops + 1
+    finally:
+        with mock._ifm_lock:
+            mock._zero_origin_mm = 0.0
+        mock.inject_limit_hit(False)
+        _stop_live_server(server, thread, ctrl)
+
+
+def test_stage_only_mode_when_ifm_offline_at_start(tmp_path: Path) -> None:
+    """When IFM connect fails at startup, stage control still works in stage-only mode."""
+
+    class _OfflineIfm:
+        def connect(self) -> Dict[str, object]:
+            raise HardwareError("E1735A USB device offline")
+
+        def disconnect(self) -> None:
+            return None
+
+        def zero(self) -> None:
+            raise HardwareError("offline")
+
+        def read_sample(self) -> InterferometerSample:
+            raise HardwareError("offline")
+
+    cfg = _make_test_config(tmp_path)
+    stage_and_env = MockBackend()
+    ctrl = BridgeController(
+        config=cfg,
+        ifm=_OfflineIfm(),
+        env=stage_and_env,
+        stage=stage_and_env,
+    )
+    ctrl.start()
+    try:
+        status = ctrl.get_status()
+        assert status["stage_connected"] is True
+        assert status["ifm_connected"] is False
+        assert status["ifm"] is None
+        assert status["sequence_state"] == SequenceState.IDLE.value
+
+        # Manual stage motion must succeed without IFM
+        moved = ctrl.move_stage(250.0, 100.0)
+        assert moved["stage_connected"] is True
+
+        # IFM-dependent operations must be rejected cleanly
+        with pytest.raises(StateConflictError):
+            ctrl.zero_interferometer()
+    finally:
+        ctrl.stop()

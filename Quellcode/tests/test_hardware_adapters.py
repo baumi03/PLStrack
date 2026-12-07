@@ -9,6 +9,7 @@ import pytest
 
 from ifm_bridge import load_config
 from ifm_bridge.adapters import (
+    EC_LASEROFF,
     EC_MEASIGLOST,
     EC_NOERROR,
     EC_NORETURN,
@@ -392,3 +393,27 @@ def test_manual_measurement_records_csv_and_resets(tmp_path: Path) -> None:
         assert st_back["active_project_id"] == "Standard"
     finally:
         ctrl.stop()
+
+
+def test_e1735a_nan_sample_when_laser_off_sanitizes_in_json() -> None:
+    """When the laser is off (EC_LASEROFF), E1735A may return NaN; JSON must stay RFC 8259 valid."""
+    from ifm_bridge.server import _sanitize_json_value
+
+    dll = _FakeE1735ADLL(device_count=1)
+    dll.sample_mm = float("nan")
+    dll.beam_strength = 0.0
+    dll.last_error = EC_LASEROFF
+
+    ifm = E1735AInterferometerBackend(
+        dll_path="fake.dll",
+        dll_loader=lambda _p: dll,
+    )
+    ifm.connect()
+    sample = ifm.read_sample()
+    assert sample.is_beam_valid is False
+    assert sample.beam_strength_pct == 0.0
+
+    sanitized = _sanitize_json_value(sample.to_dict())
+    assert sanitized["distance_mm"] is None
+    assert sanitized["raw_value"] is None
+    assert sanitized["is_beam_valid"] is False

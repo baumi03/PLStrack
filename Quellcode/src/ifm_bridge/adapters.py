@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import math
 import os
 import socket
 import struct
@@ -288,8 +289,11 @@ class E1735AInterferometerBackend:
             distance_mm = float(self._dll.E1735A_ReadSample())
             error_code = int(self._dll.E1735A_ReadLastError())
             strength_pct = float(self._dll.E1735A_ReadBeamStrength()) * self._beam_strength_scale
+            if not math.isfinite(strength_pct):
+                strength_pct = 0.0
             is_beam_valid = (
-                error_code not in _BEAM_LOSS_ERROR_CODES
+                math.isfinite(distance_mm)
+                and error_code not in _BEAM_LOSS_ERROR_CODES
                 and strength_pct >= self._min_beam_strength_pct
             )
             return InterferometerSample(
