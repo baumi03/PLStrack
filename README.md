@@ -1,19 +1,13 @@
 # PLStrack – PLS-Prüfstrecken-Automation
 
-Steuerungs-, Sicherheits- und Protokollierungs-Bridge (`ifm_bridge`) für das HeNe-Laserinterferometer (**HP/Agilent/Keysight 5519A** mit USB-Messmodul und Klimasensorik) und den motorisierten $8\,\text{m}$-Schiebemesstisch (**DeMag LKS V2**) sowie Dokumentation für die Lasertracker-Kalibrierung und TLS-Nahbereichsprüfstrecke.
+Windows-Anwendung für die PLS-Prüfstrecke. Sie steuert den Motorschlitten, liest das Laserinterferometer (HP/Agilent/Keysight 5519A mit E1735A) und führt Messreihen mit einem Profillaserscanner (PLS) durch. Die PLS-Ansteuerung läuft derzeit nur simuliert.
 
-> Weiterführende Architektur- und Messspezifikation: [interferometer_stage_tls_test_track.md](docs/designs/interferometer_stage_tls_test_track.md)
+| Ordner | Inhalt |
+| :--- | :--- |
+| `source/` | Quellcode, Tests und Build-Skript |
+| `build/` | Fertige Anwendung: `PLStrack.exe`, DLLs, `config.json`, `Start_Mock.bat` |
 
----
-
-## Projektstruktur & Team-Aufteilung (8 Kalenderwochen / ca. 5–6 Netto-Arbeitswochen)
-
-| Verantwortungsbereich | Kernaufgaben | Relevante Artefakte |
-| :--- | :--- | :--- |
-| **1. Hardware / REA** | Phase-0-Bestandsaufnahme, Win7-Image & Backup, USB/DLL-Inspektion (`OQ1`–`OQ3`), Wire-First-Mitschnitt & gezielte REA-Analyse von `DeMag LKS V2` | [phase0_inventory_checklist.md](docs/phase0_inventory_checklist.md), [wire_protocol_demag.md](docs/wire_protocol_demag.md) |
-| **2. Bridge / Web-UI** | `ifm_bridge` (HAL, Ciddor-1996-Brechungsindex, Lock-getrennter Controller, Synchron-HTTP-Server, nicht überschreibbare Ablage, Browser-UI) | `bridge/` |
-| **3. Mechanik / Lasertracker** | Abbe-minimierte Wechselhalterung (Holztafeln weiß, grau, grün, schwarz), Magnetnest-Netz, JAG3D-Ausgleichung, Stützstellen für Nicken/Gieren & Tafelebenen | `data/raw/tracker/`, `analysis/` (Checkpoint 2) |
-| **4. TLS-Kampagne / Auswertung** | Nahbereichsscans ($\ge d_{\min}$), CloudCompare-ROI-Zuschnitt (`XYZI`), Vergleichsrechnung & GUM-Unsicherheitsbudget ($k = 2$) | `data/raw/runs/`, `analysis/` (Checkpoint 2) |
+Messdaten liegen außerhalb des Repositorys im Nachbarordner `measurements/` (`data_dir` in `config.json`).
 
 ---
 
@@ -35,9 +29,9 @@ Steuerungs-, Sicherheits- und Protokollierungs-Bridge (`ifm_bridge`) für das He
 
 ### Standalone-Desktop-App (`PLStrack`, 32-Bit x86 für Windows 11)
 
-Das fertige 32-Bit-Bundle liegt unter `PLStrack/` (`PLStrack.exe` inkl. `E1735A.DLL`, `E1735ACORE.DLL`, `config.json` und `Start_Mock.bat`) und wird bei Bedarf über `source/build_exe.ps1` neu gebaut:
+Das fertige 32-Bit-Bundle liegt unter `build/` (`PLStrack.exe` inkl. `E1735A.DLL`, `E1735ACORE.DLL`, `config.json` und `Start_Mock.bat`) und wird bei Bedarf über `source/build_exe.ps1` neu gebaut:
 
-*   **Hardware-Betrieb (Pfad A – Win11-Laptop mit Adapterkabel):** `PLStrack.exe` direkt starten. Vorher in `PLStrack/config.json` prüfen, ob `serial_port` auf den tatsächlichen COM-Port des USB-RS232-Adapterkabels zeigt (im Geräte-Manager prüfen, häufig `COM3`/`COM4` statt `COM1`).
+*   **Hardware-Betrieb (Pfad A – Win11-Laptop mit Adapterkabel):** `PLStrack.exe` direkt starten. Vorher in `build/config.json` prüfen, ob `serial_port` auf den tatsächlichen COM-Port des USB-RS232-Adapterkabels zeigt (im Geräte-Manager prüfen, häufig `COM3`/`COM4` statt `COM1`).
 *   **Mock-/Simulationstest:** `Start_Mock.bat` (oder `PLStrack.exe --mock`) starten.
 
 ### Entwicklungs- & CLI-Start (`uv`)
@@ -64,12 +58,3 @@ uv run pytest -v
 ```
 
 `ruff` prüft mit `target-version = "py38"`, damit derselbe Code nach Phase 0 ohne Anpassung sowohl auf Windows 11 (`uv`, **Pfad A**) als auch auf Windows 7 (**Pfad B**, `Python 3.8` 32-Bit über Offline-`pip` + `pyserial`, Tests mit `pytest<8.4`) lauffähig bleibt.
-
----
-
-## Labor-Workflow (Phase 0 bis Phase 4)
-
-1. **Phase 0 (Bestandsaufnahme):** Win7-System-Image sichern, [phase0_inventory_checklist.md](docs/phase0_inventory_checklist.md) abarbeiten, Win11-Treiber-/HVCI-Test durchführen und verbindlich zwischen **Pfad A (Win11-Host)** und **Pfad B (Win7-Bridge + Win11-Browser im Labor-LAN)** entscheiden.
-2. **Phase 1 (Protokoll & Mock-Abnahme):** COM-/USB-Mitschnitte und gezielte REA-Analyse von `DeMag LKS V2` in [wire_protocol_demag.md](docs/wire_protocol_demag.md) festhalten (Woche-2-Gate beachten).
-3. **Phase 2 (HIL & Lasertracker-Netz):** `< 1 µm`-Interferometer-Abgleich gegen die Original-Keysight-Anzeige an reproduzierbaren Relativfahrwegen; Lasertracker-Messung von Schiene, Stützstellen-Kippwinkeln (Nicken/Gieren), 6-DOF-TLS-Referenzkugeln und mittleren Tafelebenen inkl. Ausgleichung in **JAG3D** (HTML-Bericht + Kugelzentren `tls_spheres.csv`).
-4. **Phase 3 & 4 (TLS-Kampagne & Auswertung):** Halbautomatische Messreihen mit Pre-/Post-Scan-Protokollierung in nicht überschreibbaren Ordnern unter `data/raw/runs/<YYYYMMDD_HHMMSS>_<target_color>/` (`sequence.csv`, `metadata.json`). Freistellen der Zieltafel-Ausschnitte in **CloudCompare** als 4-spaltige XYZI-CSV (`X,Y,Z,Intensity`) für die nachgelagerte Geometrie- und GUM-Auswertung (`analysis/`).

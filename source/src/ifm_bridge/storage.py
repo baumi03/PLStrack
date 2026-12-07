@@ -7,6 +7,7 @@ import json
 import logging
 import re
 import subprocess
+import sys
 import threading
 from collections import deque
 from logging.handlers import RotatingFileHandler
@@ -126,12 +127,16 @@ def configure_logging(
     return log_file
 
 
-def detect_git_commit(cwd: Optional[Path] = None) -> Optional[str]:
-    """Return current HEAD commit SHA if git is available, otherwise None."""
+def detect_git_commit() -> Optional[str]:
+    """Return the HEAD commit of the software repository, None without git.
+
+    The data folder lies outside the repository, so look next to the EXE or this file.
+    """
+    program = sys.executable if getattr(sys, "frozen", False) else __file__
     try:
         proc = subprocess.run(
             ["git", "rev-parse", "HEAD"],
-            cwd=str(cwd) if cwd is not None else None,
+            cwd=str(Path(program).resolve().parent),
             capture_output=True,
             text=True,
             timeout=2.0,
@@ -359,7 +364,7 @@ class RunStorage:
             if calibration_ref_id and calibration_ref_id.strip()
             else "uncalibrated"
         )
-        resolved_commit = git_commit if git_commit is not None else detect_git_commit(run_dir)
+        resolved_commit = git_commit if git_commit is not None else detect_git_commit()
 
         metadata: Dict[str, Any] = {
             "run_id": resolved_run_id,

@@ -1,10 +1,10 @@
 <#
 .SYNOPSIS
-    Builds standalone 32-bit (x86) ifm_bridge.exe for Windows 11 (compatible with 32-bit E1735A.DLL).
+    Builds standalone 32-bit (x86) PLStrack.exe for Windows 11 (compatible with 32-bit E1735A.DLL).
 .DESCRIPTION
     Creates an isolated 32-bit Python 3.12 virtual environment (.venv-win32) via uv,
     installs ifm_bridge + pyinstaller, builds a single-file executable embedding web/,
-    and assembles a ready-to-run release folder under dist/ifm_bridge_win11/.
+    and assembles a ready-to-run release folder under PLStrack/build/.
 #>
 $ErrorActionPreference = "Stop"
 
@@ -12,7 +12,7 @@ $BridgeDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ProjectRoot = Split-Path -Parent $BridgeDir
 $Venv32 = Join-Path $BridgeDir ".venv-win32"
 $BuildDir = Join-Path $BridgeDir "build_win32"
-$ReleaseDir = Join-Path $ProjectRoot "PLStrack"
+$ReleaseDir = Join-Path $ProjectRoot "build"
 $Py32Spec = "cpython-3.12.13-windows-x86-none"
 
 Push-Location $BridgeDir
@@ -84,7 +84,7 @@ except Exception:
         os_path = "path_a_win11"
         host = "127.0.0.1"
         port = 8765
-        data_dir = "../measurements"
+        data_dir = "../../measurements"
         log_dir = "./logs"
         interferometer_mode = "e1735a"
         stage_mode = "phytron"
@@ -143,11 +143,8 @@ except Exception:
         Write-Host "      Preserved existing config.json"
     }
 
-    # Copy 32-bit Agilent E1735A DLLs alongside the EXE if present in win7-lab-pc/ or interferometer/
-    $DllSourceDir = Join-Path $ProjectRoot "win7-lab-pc\Agilent Technologies\E1733A"
-    if (-not (Test-Path $DllSourceDir)) {
-        $DllSourceDir = Join-Path $ProjectRoot "interferometer\Agilent Technologies\E1733A"
-    }
+    # Refresh the 32-bit Agilent E1735A DLLs if the local Win7 archive lies next to the repository
+    $DllSourceDir = Join-Path (Split-Path -Parent $ProjectRoot) "win7-lab-pc\Agilent Technologies\E1733A"
     foreach ($dllName in @("E1735A.dll", "E1735ACore.dll")) {
         $src = Join-Path $DllSourceDir $dllName
         if (Test-Path $src) {
