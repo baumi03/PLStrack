@@ -152,12 +152,6 @@ body {
   color: var(--muted);
 }
 
-.conn-grid {
-  display: grid;
-  grid-template-columns: auto auto;
-  gap: 0.3rem;
-}
-
 .tool {
   display: flex;
   flex-direction: column;
@@ -265,10 +259,10 @@ body {
   .tool-view { height: 2.35rem; }
   .segmented span { padding-inline: 0.4rem; font-size: 0.74rem; }
   .metric { min-width: 7.8rem; font-size: 0.68rem; }
-  .project-tools { width: 8rem; }
-  .env-fields { grid-template-columns: repeat(2, 4.2rem); gap: 0.15rem 0.3rem; }
-  .strip .badge.status-pill { padding-inline: 0.4rem; font-size: 0.7rem; }
-  .conn-grid .btn { padding-inline: 0.35rem; font-size: 0.72rem; }
+  .strip .project-tools { width: 7.2rem; }
+  .env-fields { grid-template-columns: repeat(2, 3.9rem); gap: 0.15rem 0.25rem; }
+  .strip .status-tile { width: 4.4rem; padding-inline: 0.1rem; font-size: 0.64rem; }
+  .strip .project-tools .btn { padding-inline: 0.2rem; }
 }
 
 /* Statusfelder und Hinweise */
@@ -280,22 +274,24 @@ body {
   font-weight: 600;
 }
 
-.status-pill {
-  display: inline-flex;
+/* Gerätestatus in der Leiste: Symbol, Gerät, Zustand in der Statusfarbe */
+.status-tile {
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 0.3rem;
-  white-space: nowrap;
+  justify-content: center;
+  width: 5.8rem;
+  height: 3.8rem;
+  padding: 0.2rem;
+  border: 1px solid currentColor;
+  border-radius: 10px;
+  font-size: 0.7rem;
+  line-height: 1.25;
 }
 
-.status-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: currentColor;
-  flex-shrink: 0;
-}
-
-.status-prefix { opacity: 0.82; font-weight: 500; }
+.status-tile .ico { width: 1.35rem; height: 1.35rem; margin-bottom: 0.1rem; }
+.status-tile strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status-tile.badge-neutral { border-color: var(--border-strong); }
 
 .badge-ok { background: var(--success-soft); color: var(--success); }
 .badge-warn { background: var(--warning-soft); color: var(--warning); }

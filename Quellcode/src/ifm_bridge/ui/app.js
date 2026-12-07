@@ -142,6 +142,7 @@
     runProgress: document.getElementById("run-progress"),
     scannerSimTag: document.getElementById("scanner-sim-tag"),
     scannerConnectBtn: document.getElementById("scanner-connect-btn"),
+    scannerConnectText: document.getElementById("scanner-connect-text"),
     scanResolution: document.getElementById("scan-resolution"),
     scanQuality: document.getElementById("scan-quality"),
     scanHzFrom: document.getElementById("scan-hz-from"),
@@ -227,7 +228,7 @@
   function setStatusPill(badgeEl, textEl, text, level, title) {
     if (!badgeEl || !textEl) { return; }
     textEl.textContent = text;
-    badgeEl.className = "badge status-pill badge-" + level;
+    badgeEl.className = "status-tile badge-" + level;
     if (title !== undefined) {
       badgeEl.title = title;
     }
@@ -251,7 +252,7 @@
       setStatusPill(
         el.ifmStatusBadge,
         el.ifmStatusText,
-        "Strahl ungültig",
+        "Kein Strahl",
         "warn",
         "Interferometer (" + ifmModeLabel + "): Strahlstärke " + fmt(status.ifm.beam_strength_pct, 1) + " %"
       );
@@ -325,6 +326,8 @@
     ABORTED: "Scan abgebrochen",
   };
 
+  const SCAN_PHASE_SHORT = { STARTING: "Startet", SCANNING: "Scannt", FINALIZING: "Schließt ab", COPYING: "Kopiert" };
+
   // Step sliders hold the options offered by the scanner; the value is the option index.
   function stepValue(slider) {
     return (slider.dataset.options || "").split("|")[Number(slider.value)] || "";
@@ -353,7 +356,7 @@
       el.manualScanRadio.checked = true;
     } else {
       const readyText = scanner.mode === "mock" ? "Mock" : "Bereit";
-      const busyText = scanner.head && scanner.head.action ? "Kopf dreht" : phaseText;
+      const busyText = scanner.head && scanner.head.action ? "Dreht" : (SCAN_PHASE_SHORT[job.phase] || phaseText);
       const text = scanner.busy ? busyText : (scanner.connected ? readyText : "Getrennt");
       const level = scanner.busy ? "warn" : (scanner.connected ? "ok" : "danger");
       const device = scanner.info ? scanner.info.model + " " + scanner.info.serial_number : "nicht verbunden";
@@ -381,7 +384,8 @@
     el.cablesRow.classList.toggle("hidden", !(isIdle && autoSelected));
     el.cablesCheck.disabled = !scanner.info;
     if (!isIdle || !autoSelected || !scanner.info) { el.cablesCheck.checked = false; }
-    el.scannerConnectBtn.textContent = scanner.connected ? "Scanner trennen" : "Scanner verbinden";
+    el.scannerConnectText.textContent = scanner.connected ? "Trennen" : "Verbinden";
+    el.scannerConnectBtn.title = scanner.connected ? "Scanner trennen" : "Scanner verbinden";
     el.scannerConnectBtn.disabled = !isIdle || Boolean(scanner.busy);
 
     el.manualScanBox.classList.toggle("hidden", autoSelected);

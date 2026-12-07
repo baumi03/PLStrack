@@ -18,6 +18,7 @@
     <symbol id="i-zero" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v6M12 16v6M2 12h6M16 12h6"/></symbol>
     <symbol id="i-home" viewBox="0 0 24 24"><path d="M20 4v16M4 12h12M11 7l5 5-5 5"/></symbol>
     <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/></symbol>
+    <symbol id="i-laser" viewBox="0 0 24 24"><rect x="2" y="8" width="9" height="8" rx="1.5"/><path d="M11 12h5M19 8l3 4-3 4-3-4z"/></symbol>
     <symbol id="i-stage" viewBox="0 0 24 24"><path d="M2 18h20M6 18v3M18 18v3"/><rect x="7" y="9" width="10" height="6" rx="1"/></symbol>
     <symbol id="i-scan" viewBox="0 0 24 24"><path d="M12 20L3 7a15 15 0 0 1 18 0zM12 20V4"/></symbol>
     <symbol id="i-table" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M10 4v16"/></symbol>
@@ -27,17 +28,17 @@
   <header class="topbar">
     <nav id="command-strip" class="strip" aria-label="Befehlsleiste">
     <div class="strip-group">
-      <div class="strip-body conn-grid" aria-label="Gerätestatus">
-        <span id="ifm-status-badge" class="badge status-pill badge-warn" title="Interferometer-Status">
-          <span class="status-dot"></span><span class="status-prefix">Interferometer:</span> <span id="ifm-status-text">Verbinde…</span>
-        </span>
-        <span id="scanner-status-badge" class="badge status-pill badge-neutral" title="Scanner-Status">
-          <span class="status-dot"></span><span class="status-prefix">Scanner:</span> <span id="scanner-status-text">Manuell</span>
-        </span>
-        <span id="stage-status-badge" class="badge status-pill badge-warn" title="Motorschiebetisch-Status">
-          <span class="status-dot"></span><span class="status-prefix">Schiebetisch:</span> <span id="stage-status-text">Verbinde…</span>
-        </span>
-        <button id="scanner-connect-btn" type="button" class="btn btn-secondary btn-sm">Scanner verbinden</button>
+      <div class="strip-body" aria-label="Gerätestatus">
+        <div id="ifm-status-badge" class="status-tile badge-warn" title="Interferometer-Status">
+          <svg class="ico"><use href="#i-laser"/></svg><span>Interferometer</span><strong id="ifm-status-text">Verbinde…</strong>
+        </div>
+        <div id="stage-status-badge" class="status-tile badge-warn" title="Motorschlitten-Status">
+          <svg class="ico"><use href="#i-stage"/></svg><span>Schlitten</span><strong id="stage-status-text">Verbinde…</strong>
+        </div>
+        <div id="scanner-status-badge" class="status-tile badge-neutral" title="Scanner-Status">
+          <svg class="ico"><use href="#i-scan"/></svg><span>Scanner</span><strong id="scanner-status-text">Manuell</strong>
+        </div>
+        <button id="scanner-connect-btn" type="button" class="tool tool-connect" title="Scanner verbinden"><svg class="ico"><use href="#i-plug"/></svg><span id="scanner-connect-text">Verbinden</span></button>
       </div>
       <div class="strip-caption">Verbindung</div>
     </div>
