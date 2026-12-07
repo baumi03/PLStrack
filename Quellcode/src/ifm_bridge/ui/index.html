@@ -8,64 +8,121 @@
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <header class="topbar">
-    <div class="topbar-left">
-      <img src="/lk5_control.png" alt="LK5 Control" class="app-logo">
-      <h1>LK5 Control</h1>
-      <div class="topbar-project" aria-label="Projektverwaltung">
-        <select id="project-select" title="Aktives Projekt wählen"></select>
-        <button id="project-open-folder-btn" type="button" class="btn btn-icon" title="Projektordner im Windows Explorer öffnen" aria-label="Projektordner öffnen">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-        </button>
-        <button id="project-new-toggle-btn" type="button" class="btn btn-icon" title="Neues Projekt anlegen" aria-label="Neues Projekt anlegen">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-        </button>
-        <div id="project-new-popover" class="project-new-inline hidden">
-          <input id="project-name-input" type="text" placeholder="Projektname…">
-          <button id="project-create-btn" type="button" class="btn btn-primary btn-sm" data-idle-only="1">Anlegen</button>
-        </div>
-      </div>
-      <div class="topbar-status-group" aria-label="Gerätestatus">
-        <span id="ifm-status-badge" class="badge status-pill badge-warn" title="Interferometer-Status">
-          <span class="status-dot"></span>
-          <span class="status-prefix">Interferometer:</span>
-          <span id="ifm-status-text">Verbinde…</span>
-        </span>
-        <span id="stage-status-badge" class="badge status-pill badge-warn" title="Motorschiebetisch-Status">
-          <span class="status-dot"></span>
-          <span class="status-prefix">Motorschiebetisch:</span>
-          <span id="stage-status-text">Verbinde…</span>
-        </span>
-        <span id="scanner-status-badge" class="badge status-pill badge-neutral" title="Scanner-Status">
-          <span class="status-dot"></span>
-          <span class="status-prefix">Scanner:</span>
-          <span id="scanner-status-text">Manuell</span>
-        </span>
-      </div>
-    </div>
+  <!-- Aufbau nach dem Messmodus von PLSmon: Titelzeile, Befehlsleiste mit Gruppen,
+       links Projekt und Messeinstellungen, Mitte Live-Messung, unten Daten und Meldungen. -->
+  <header class="titlebar">
+    <img src="/lk5_control.png" alt="" class="app-logo">
+    <h1>LK5 Control</h1>
     <div class="topbar-center">
       <label for="token-input">Session-Token:</label>
       <input id="token-input" type="password" autocomplete="off" placeholder="Bearer-Token aus Start-Konsole">
-      <button id="token-save-btn" type="button" class="btn btn-secondary">Übernehmen</button>
+      <button id="token-save-btn" type="button" class="btn btn-secondary btn-sm">Übernehmen</button>
     </div>
-    <div class="topbar-right">
+    <div class="titlebar-right">
+      <button id="strip-toggle-btn" type="button" class="btn btn-icon" title="Befehlsleiste ein-/ausblenden" aria-label="Befehlsleiste ein-/ausblenden">
+        <svg class="ico"><use href="#i-chevrons"/></svg>
+      </button>
       <button id="settings-open-btn" type="button" class="btn btn-icon" title="Einstellungen (Hardware, Design, Skalierung, Ton)" aria-label="Einstellungen">
-        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <svg class="ico"><use href="#i-sliders"/></svg>
       </button>
-      <button id="estop-btn" type="button" class="btn btn-estop" title="Sofort-Halt">
-        STOP
-      </button>
+      <button id="estop-btn" type="button" class="btn btn-estop" title="Sofort-Halt">STOP</button>
     </div>
   </header>
 
+  <svg width="0" height="0" class="icon-defs" aria-hidden="true">
+    <symbol id="i-chevrons" viewBox="0 0 24 24"><path d="M7 11l5-5 5 5M7 18l5-5 5 5"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z" fill="currentColor"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></symbol>
+    <symbol id="i-new" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-zero" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v6M12 16v6M2 12h6M16 12h6"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M20 4v16M4 12h12M11 7l5 5-5 5"/></symbol>
+    <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-table" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M10 4v16"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 3-6.2M4 4v5h5"/></symbol>
+  </svg>
+
+  <nav id="command-strip" class="strip" aria-label="Befehlsleiste">
+    <div class="strip-group">
+      <div class="strip-body conn-grid" aria-label="Gerätestatus">
+        <span id="ifm-status-badge" class="badge status-pill badge-warn" title="Interferometer-Status">
+          <span class="status-dot"></span><span class="status-prefix">Interferometer:</span> <span id="ifm-status-text">Verbinde…</span>
+        </span>
+        <span id="scanner-status-badge" class="badge status-pill badge-neutral" title="Scanner-Status">
+          <span class="status-dot"></span><span class="status-prefix">Scanner:</span> <span id="scanner-status-text">Manuell</span>
+        </span>
+        <span id="stage-status-badge" class="badge status-pill badge-warn" title="Motorschiebetisch-Status">
+          <span class="status-dot"></span><span class="status-prefix">Schiebetisch:</span> <span id="stage-status-text">Verbinde…</span>
+        </span>
+        <button id="scanner-connect-btn" type="button" class="btn btn-secondary btn-sm">Scanner verbinden</button>
+      </div>
+      <div class="strip-caption">Verbindung</div>
+    </div>
+
+    <div class="strip-group">
+      <div class="strip-body">
+        <div class="segmented segmented-vertical" role="radiogroup" aria-label="Scan-Modus">
+          <label title="Scan von Hand auslösen und bestätigen"><input id="manual-scan-radio" type="radio" name="scan-mode" checked><span>Manuell</span></label>
+          <label id="auto-scan-label" title="LK5Control startet jeden Scan selbst"><input id="auto-scan-check" type="radio" name="scan-mode"><span>Automatik</span></label>
+        </div>
+        <button id="seq-start-btn" type="button" class="tool tool-start" data-idle-only="1" title="Messreihe starten"><svg class="ico"><use href="#i-play"/></svg>Start</button>
+        <button id="abort-seq-btn" type="button" class="tool tool-stop" title="Messreihe abbrechen"><svg class="ico"><use href="#i-stop"/></svg>Abbrechen</button>
+        <button id="reset-seq-btn" type="button" class="tool" title="Abgeschlossenen Lauf schließen und neuen vorbereiten"><svg class="ico"><use href="#i-new"/></svg>Neuer Lauf</button>
+      </div>
+      <div class="strip-caption">Messen</div>
+    </div>
+
+    <div class="strip-group">
+      <div class="strip-body">
+        <button id="zero-btn" type="button" class="tool" data-idle-only="1" title="Interferometer nullen"><svg class="ico"><use href="#i-zero"/></svg>Nullen</button>
+        <div class="metric">
+          <span class="metric-caption">5519A Aufwärm-Timer</span>
+          <span id="warmup-display" class="mono">Warte auf Interferometer…</span>
+          <button id="warmup-reset-btn" type="button" class="link-btn">Timer neu</button>
+        </div>
+      </div>
+      <div class="strip-caption">Interferometer</div>
+    </div>
+
+    <div class="strip-group">
+      <div class="strip-body">
+        <button id="home-btn" type="button" class="tool" data-idle-only="1" title="Referenzfahrt (Home)"><svg class="ico"><use href="#i-home"/></svg>Referenz</button>
+      </div>
+      <div class="strip-caption">Position</div>
+    </div>
+
+    <div class="strip-group">
+      <div class="strip-body">
+        <div class="chips">
+          <span class="chip"><span id="env-temp">–</span> °C</span>
+          <span class="chip"><span id="env-press">–</span> hPa</span>
+          <span class="chip"><span id="env-rh">–</span> % rF</span>
+          <span id="env-source-tag" class="badge badge-neutral">–</span>
+        </div>
+      </div>
+      <div class="strip-caption">Umgebung</div>
+    </div>
+
+    <div class="strip-group">
+      <div class="strip-body view-grid">
+        <button type="button" class="btn btn-icon" data-panel="project" title="Projekt ein-/ausblenden" aria-label="Projekt ein-/ausblenden"><svg class="ico"><use href="#i-folder"/></svg></button>
+        <button type="button" class="btn btn-icon" data-panel="settings" title="Messeinstellungen ein-/ausblenden" aria-label="Messeinstellungen ein-/ausblenden"><svg class="ico"><use href="#i-sliders"/></svg></button>
+        <button type="button" class="btn btn-icon" data-panel="data" title="Daten und Meldungen ein-/ausblenden" aria-label="Daten und Meldungen ein-/ausblenden"><svg class="ico"><use href="#i-table"/></svg></button>
+        <button id="layout-reset-btn" type="button" class="btn btn-icon" title="Ansicht zurücksetzen" aria-label="Ansicht zurücksetzen"><svg class="ico"><use href="#i-reset"/></svg></button>
+      </div>
+      <div class="strip-caption">Ansicht</div>
+    </div>
+  </nav>
+
   <div id="conn-warning-banner" class="banner banner-danger hidden" role="alert">
-    <strong>VERBINDUNG UNTERBROCHEN!</strong>
-    Mehr als 3 Status-Abfragen fehlgeschlagen. Prüfen Sie die Hardware-Verbindung und nutzen Sie bei Bedarf den physischen Hardware-Not-Aus!
+    <div><strong>VERBINDUNG UNTERBROCHEN!</strong>
+    Mehr als 3 Status-Abfragen fehlgeschlagen. Prüfen Sie die Hardware-Verbindung und nutzen Sie bei Bedarf den physischen Hardware-Not-Aus!</div>
   </div>
 
   <div id="fault-banner" class="banner banner-fault hidden" role="alert">
     <div>
-      <strong>FEHLERSPERRE AKTIV (FAULT_LATCHED):</strong>
+      <strong>FEHLERSPERRE AKTIV:</strong>
       <span id="fault-state-text">–</span> — <span id="fault-detail-text">–</span>
     </div>
     <button id="ack-fault-btn" type="button" class="btn btn-warning">Fehler quittieren</button>
@@ -86,291 +143,192 @@
     </div>
   </div>
 
-  <div id="feedback-bar" class="feedback hidden" role="status"></div>
+  <div id="workspace" class="workspace">
+    <aside id="col-left" class="col-left">
+      <section id="panel-project" class="dock dock-project" aria-label="Projekt">
+        <div class="dock-head"><h2>Projekt</h2><span id="project-history-summary" class="hint-inline">–</span></div>
+        <div class="dock-body">
+          <div class="project-row">
+            <select id="project-select" title="Aktives Projekt wählen" aria-label="Aktives Projekt"></select>
+            <button id="project-open-folder-btn" type="button" class="btn btn-icon" title="Projektordner im Windows Explorer öffnen" aria-label="Projektordner öffnen"><svg class="ico"><use href="#i-folder"/></svg></button>
+            <button id="project-new-toggle-btn" type="button" class="btn btn-icon" title="Neues Projekt anlegen" aria-label="Neues Projekt anlegen"><svg class="ico"><use href="#i-new"/></svg></button>
+          </div>
+          <div id="project-new-popover" class="project-row hidden">
+            <input id="project-name-input" type="text" placeholder="Projektname…" aria-label="Projektname">
+            <button id="project-create-btn" type="button" class="btn btn-primary btn-sm" data-idle-only="1">Anlegen</button>
+          </div>
+          <div id="project-history-list" class="project-history-list">Noch keine gespeicherten Dateien in diesem Projekt.</div>
+        </div>
+      </section>
 
-  <main class="stack">
-    <!-- 1. ANZEIGE & CONTROLS OBEN -->
-    <section class="card">
-      <div class="section-head">
-        <h2>Anzeige &amp; Interferometer</h2>
-        <div class="head-actions">
-          <span class="warmup-pill">
-            5519A Aufwärm-Timer: <span id="warmup-display" class="mono">Warte auf Interferometer…</span>
-          </span>
-          <button id="warmup-reset-btn" type="button" class="btn btn-secondary btn-sm">Timer neu</button>
-          <button id="zero-btn" type="button" class="btn btn-primary" data-idle-only="1">Interferometer nullen</button>
-        </div>
-      </div>
+      <section id="panel-settings" class="dock dock-settings" aria-label="Messeinstellungen">
+        <div class="dock-head"><h2>Messeinstellungen</h2></div>
+        <div class="dock-body">
+          <details class="section" data-section="run" open>
+            <summary>Messreihe</summary>
+            <div class="form-grid">
+              <label class="wide">Sollpositionen [mm] (<span id="steps-range">0–4500</span>, kommagetrennt)
+                <textarea id="steps-input" rows="2">0, 500, 1000, 1500, 2000, 2500, 3000, 3500, 4000, 4500</textarea>
+              </label>
+              <label>Bedienperson *<input id="operator-input" type="text" placeholder="z. B. Pascal"></label>
+              <label>Zieltafel-Farbe *
+                <select id="target-color-select">
+                  <option value="white">Weiß</option>
+                  <option value="grey">Grau</option>
+                  <option value="green">Grün</option>
+                  <option value="black">Schwarz</option>
+                </select>
+              </label>
+              <label>Tafel-ID<input id="target-id-input" type="text" placeholder="optional"></label>
+              <label>Kalibrier-Referenz<input id="calib-ref-input" type="text" placeholder="optional"></label>
+            </div>
+          </details>
 
-      <div class="kpi-strip">
-        <div class="kpi">
-          <div class="kpi-label">Zustand</div>
-          <div id="seq-state" class="kpi-val">–</div>
+          <details class="section" data-section="position" open>
+            <summary>Positionierung <span id="stage-flags" class="summary-info">–</span></summary>
+            <div class="drive-bar" aria-label="Dauerlauf-Steuerung">
+              <button id="drive-left-fast-btn" type="button" class="btn btn-drive" data-idle-only="1" title="Schnell nach links (0GF-, f=2000)" aria-label="Schnell nach links">&laquo;</button>
+              <button id="drive-left-slow-btn" type="button" class="btn btn-drive" data-idle-only="1" title="Langsam nach links (0GF-, f=700)" aria-label="Langsam nach links">&lsaquo;</button>
+              <button id="drive-stop-btn" type="button" class="btn btn-drive-stop" title="Fahrt sofort anhalten (0H)">STOP</button>
+              <button id="drive-right-slow-btn" type="button" class="btn btn-drive" data-idle-only="1" title="Langsam nach rechts (0GF+, f=700)" aria-label="Langsam nach rechts">&rsaquo;</button>
+              <button id="drive-right-fast-btn" type="button" class="btn btn-drive" data-idle-only="1" title="Schnell nach rechts (0GF+, f=2000)" aria-label="Schnell nach rechts">&raquo;</button>
+            </div>
+            <div class="pos-row">
+              <label>Ziel [mm]<input id="move-target-input" type="number" step="0.1" min="0" max="4500" value="0.0"></label>
+              <label>v [mm/s]<input id="speed-input" type="number" step="1" min="1" max="500" value="10.0"></label>
+              <button id="move-btn" type="button" class="btn btn-primary" data-idle-only="1">Anfahren</button>
+            </div>
+            <div class="pos-row">
+              <label>Schritt [mm]<input id="jog-step-input" type="number" step="0.1" min="0.1" max="1000" value="10.0"></label>
+              <button id="jog-plus-btn" type="button" class="btn btn-secondary" data-idle-only="1">&lsaquo; Jog +</button>
+              <button id="jog-minus-btn" type="button" class="btn btn-secondary" data-idle-only="1">Jog &minus; &rsaquo;</button>
+            </div>
+            <button id="clear-init-btn" type="button" class="btn btn-warning btn-sm" title="Löscht gerasteten Hardware-Endschalter (Phytron 0CI)">Initiator löschen (0CI)</button>
+          </details>
+
+          <details class="section" data-section="scan" open>
+            <summary>Messparameter Scanner <span id="scanner-sim-tag" class="badge badge-warn hidden">Simulation</span></summary>
+            <p id="scanner-manual-hint" class="hint-inline">Der Scanner-Modus steht auf „Manuell“. Er lässt sich in den Einstellungen ändern.</p>
+            <div id="auto-scan-panel" class="hidden">
+              <div class="step-slider">
+                <label for="scan-resolution">Auflösung</label><output id="scan-resolution-text" for="scan-resolution">–</output>
+                <input id="scan-resolution" class="range-slider" type="range" min="0" max="0" step="1" value="0">
+              </div>
+              <div class="step-slider">
+                <label for="scan-quality">Qualität</label><output id="scan-quality-text" for="scan-quality">–</output>
+                <input id="scan-quality" class="range-slider" type="range" min="0" max="0" step="1" value="0">
+              </div>
+              <div class="form-grid">
+                <label>Horizontal von [°]<input id="scan-hz-from" type="number" min="0" max="181" step="1" value="0"></label>
+                <label>Horizontal bis [°]<input id="scan-hz-to" type="number" min="0" max="181" step="1" value="181"></label>
+                <label>Vertikal von [°]<input id="scan-v-from" type="number" min="0" max="360" step="1" value="20"></label>
+                <label>Vertikal bis [°]<input id="scan-v-to" type="number" min="0" max="360" step="1" value="340"></label>
+                <label>Scans je Position<input id="scan-repetitions" type="number" min="1" max="20" step="1" value="1"></label>
+              </div>
+            </div>
+          </details>
+
+          <details class="section" data-section="env">
+            <summary>Umgebung <span class="summary-info">n = <span id="env-nair">–</span></span></summary>
+            <div class="form-grid form-grid-3">
+              <label>T [°C]<input id="env-temp-input" type="number" step="0.1" min="0" max="40" value="20.0"></label>
+              <label>p [hPa]<input id="env-press-input" type="number" step="0.1" min="700" max="1100" value="1013.25"></label>
+              <label>RH [%]<input id="env-rh-input" type="number" step="0.5" min="0" max="100" value="50.0"></label>
+            </div>
+            <button id="env-apply-btn" type="button" class="btn btn-secondary btn-sm">Übernehmen</button>
+          </details>
         </div>
-        <div class="kpi">
-          <div class="kpi-label">Schlittenposition</div>
-          <div id="stage-pos" class="kpi-val">– mm</div>
-        </div>
-        <div class="kpi">
-          <div class="kpi-label">&Delta;d<sub>IFM</sub> (kompensiert)</div>
-          <div id="ifm-dist" class="kpi-val">– mm</div>
-        </div>
-        <div class="kpi">
-          <div class="kpi-label">Strahlstärke (<span id="beam-valid">–</span>)</div>
-          <div class="kpi-val"><span id="beam-pct">– %</span></div>
-          <div class="progress-track">
-            <div id="beam-bar" class="progress-fill" style="width: 0%"></div>
+      </section>
+    </aside>
+
+    <div id="split-left" class="splitter splitter-v" role="separator" aria-orientation="vertical" aria-label="Breite der Einstellungen" tabindex="0"></div>
+
+    <main class="col-main">
+      <section class="dock dock-live" aria-label="Live-Messung">
+        <div class="dock-head">
+          <h2>Live-Messung</h2>
+          <div class="run-meta">
+            <span>Lauf: <strong id="active-run">–</strong></span>
+            <span>Schritt: <strong id="step-progress">0 / 0</strong></span>
+            <progress id="run-progress" max="1" value="0" aria-label="Fortschritt der Messreihe"></progress>
           </div>
         </div>
-      </div>
+        <div class="dock-body">
+          <div class="action-bar">
+            <label id="cables-row" class="check-line hidden">
+              <input id="cables-check" type="checkbox">
+              <span>Kabel am drehenden Scankopf sind frei, der Not-Aus ist in Griffweite und eine Person bleibt im Raum.</span>
+            </label>
+            <div id="auto-scan-progress" class="hidden"><strong>Automatischer Scan:</strong> <span id="auto-scan-progress-text">–</span></div>
+            <div id="manual-scan-box" class="scan-box">
+              <label for="scan-id-input"><strong>TLS Scan-ID</strong></label>
+              <input id="scan-id-input" type="text" placeholder="z. B. SCAN_001">
+              <button id="confirm-scan-btn" type="button" class="btn btn-primary">Scan bestätigen</button>
+            </div>
+            <div id="retry-notice" class="banner banner-warn hidden">
+              <span>Drift-Grenzwert überschritten: <strong id="drift-value-text">–</strong> mm.</span>
+              <button id="retry-step-btn" type="button" class="btn btn-warning btn-sm">Schritt wiederholen</button>
+            </div>
+          </div>
 
-      <div class="rail-viz-wrap" title="Live-Übersicht der Prüfstrecke">
-        <svg id="rail-viz-svg" viewBox="0 0 1000 92" preserveAspectRatio="xMidYMid meet"></svg>
-      </div>
+          <div class="kpi-strip">
+            <div class="kpi"><div class="kpi-label">Zustand</div><div id="seq-state" class="kpi-val">–</div></div>
+            <div class="kpi"><div class="kpi-label">Schlittenposition</div><div id="stage-pos" class="kpi-val">– mm</div></div>
+            <div class="kpi"><div class="kpi-label">&Delta;d<sub>IFM</sub> (kompensiert)</div><div id="ifm-dist" class="kpi-val">– mm</div></div>
+            <div class="kpi">
+              <div class="kpi-label"><span id="beam-valid">–</span></div>
+              <div class="kpi-val"><span id="beam-pct">– %</span></div>
+              <div class="progress-track"><div id="beam-bar" class="progress-fill" style="width: 0%"></div></div>
+            </div>
+          </div>
 
-      <div class="env-strip">
-        <div class="env-live">
-          <strong>Klima:</strong>
-          <span id="env-source-tag" class="badge badge-neutral">–</span>
-          T = <span id="env-temp" class="mono">–</span> °C |
-          p = <span id="env-press" class="mono">–</span> hPa |
-          RH = <span id="env-rh" class="mono">–</span> % |
-          n<sub>air</sub> = <span id="env-nair" class="mono">–</span>
-        </div>
-        <div class="env-inputs">
-          <label for="env-temp-input">T [°C]</label>
-          <input id="env-temp-input" type="number" step="0.1" min="0" max="40" value="20.0">
-          <label for="env-press-input">p [hPa]</label>
-          <input id="env-press-input" type="number" step="0.1" min="700" max="1100" value="1013.25">
-          <label for="env-rh-input">RH [%]</label>
-          <input id="env-rh-input" type="number" step="0.5" min="0" max="100" value="50.0">
-          <button id="env-apply-btn" type="button" class="btn btn-secondary">Übernehmen</button>
-        </div>
-      </div>
-    </section>
+          <div class="viz-box" title="Live-Übersicht der Prüfstrecke">
+            <svg id="rail-viz-svg" viewBox="0 0 1000 92" preserveAspectRatio="xMidYMid meet"></svg>
+          </div>
 
-    <!-- 2. MOTORSTEUERUNG -->
-    <section class="card">
-      <div class="section-head">
-        <h2>Motorsteuerung</h2>
-        <div class="motor-status-pill">
-          <strong>Status:</strong> <span id="stage-flags">–</span>
-        </div>
-      </div>
-
-      <div class="drive-bar" aria-label="Dauerlauf-Steuerung">
-        <button id="drive-left-fast-btn" type="button" class="btn btn-drive" data-idle-only="1" title="Schnell nach Links (0GF-, f=2000)">&laquo; Links schnell</button>
-        <button id="drive-left-slow-btn" type="button" class="btn btn-drive" data-idle-only="1" title="Langsam nach Links (0GF-, f=700)">&lsaquo; Links</button>
-        <button id="drive-stop-btn" type="button" class="btn btn-drive-stop" title="Manuelle Fahrt sofort anhalten (0H)">&#9632; STOP</button>
-        <button id="drive-right-slow-btn" type="button" class="btn btn-drive" data-idle-only="1" title="Langsam nach Rechts (0GF+, f=700)">Rechts &rsaquo;</button>
-        <button id="drive-right-fast-btn" type="button" class="btn btn-drive" data-idle-only="1" title="Schnell nach Rechts (0GF+, f=2000)">Rechts schnell &raquo;</button>
-      </div>
-
-      <div class="motor-subgrid">
-        <div class="subpanel">
-          <div class="subpanel-title">Referenz &amp; Endschalter</div>
-          <div class="btn-row-compact">
-            <button id="home-btn" type="button" class="btn btn-secondary" data-idle-only="1">Referenzfahrt (Home)</button>
-            <button id="clear-init-btn" type="button" class="btn btn-warning" title="Löscht gerasteten Hardware-Endschalter (Phytron 0CI)">Initiator löschen (0CI)</button>
+          <div class="viz-box">
+            <strong id="chart-title" class="viz-title">Messwerte-Visualisierung</strong>
+            <svg id="chart-viz-svg" viewBox="0 0 1000 180" preserveAspectRatio="xMidYMid meet"></svg>
           </div>
         </div>
+      </section>
 
-        <div class="subpanel">
-          <div class="subpanel-title">Position anfahren (Move)</div>
-          <div class="inline-controls">
-            <label for="move-target-input">Ziel [mm]</label>
-            <input id="move-target-input" type="number" step="0.1" min="0" max="4500" value="0.0">
-            <label for="speed-input">v [mm/s]</label>
-            <input id="speed-input" type="number" step="1" min="1" max="500" value="10.0">
-            <button id="move-btn" type="button" class="btn btn-primary" data-idle-only="1">Anfahren</button>
+      <div id="split-bottom" class="splitter splitter-h" role="separator" aria-orientation="horizontal" aria-label="Höhe des Datenbereichs" tabindex="0"></div>
+
+      <section id="panel-data" class="dock dock-data" aria-label="Daten und Meldungen">
+        <div class="dock-tabs" role="tablist">
+          <button type="button" role="tab" id="tab-steps" aria-controls="pane-steps" aria-selected="true">Messreihe</button>
+          <button type="button" role="tab" id="tab-manual" aria-controls="pane-manual" aria-selected="false">Manuelle Messung</button>
+          <button type="button" role="tab" id="tab-log" aria-controls="pane-log" aria-selected="false">Meldungen</button>
+        </div>
+        <div id="pane-steps" class="dock-pane" role="tabpanel" aria-labelledby="tab-steps">
+          <table>
+            <thead><tr><th>#</th><th>Soll [mm]</th><th>IFM Pre [mm]</th><th>IFM Post [mm]</th><th>Drift [mm]</th><th>Scan-ID</th><th>Status</th></tr></thead>
+            <tbody id="steps-tbody"><tr><td colspan="7" class="muted">Noch keine Schritte in diesem Lauf.</td></tr></tbody>
+          </table>
+        </div>
+        <div id="pane-manual" class="dock-pane hidden" role="tabpanel" aria-labelledby="tab-manual">
+          <div class="pane-tools">
+            <input id="manual-label-input" type="text" placeholder="Punkt-Name / Notiz (optional)" aria-label="Punkt-Name / Notiz">
+            <button id="manual-measure-btn" type="button" class="btn btn-primary btn-sm" data-idle-only="1">Messung aufnehmen</button>
+            <button id="manual-reset-btn" type="button" class="btn btn-secondary btn-sm">Liste leeren / Neue CSV</button>
+            <span class="hint-inline">CSV: <span id="manual-csv-path">–</span></span>
           </div>
+          <table>
+            <thead><tr><th>#</th><th>Punkt</th><th>Schlitten [mm]</th><th>&Delta;d<sub>IFM</sub> [mm]</th><th>Strahl [%]</th><th>T [°C]</th><th>p [hPa]</th><th>RH [%]</th><th>Zeit (UTC)</th></tr></thead>
+            <tbody id="manual-tbody"><tr><td colspan="9" class="muted">Noch keine manuellen Messungen aufgenommen.</td></tr></tbody>
+          </table>
         </div>
+        <div id="pane-log" class="dock-pane hidden" role="tabpanel" aria-labelledby="tab-log">
+          <pre id="log-console" class="log-console">Lade System-Log…</pre>
+        </div>
+      </section>
+    </main>
+  </div>
 
-        <div class="subpanel">
-          <div class="subpanel-title">Tippbetrieb (Jog)</div>
-          <div class="inline-controls">
-            <label for="jog-step-input">Schritt [mm]</label>
-            <input id="jog-step-input" type="number" step="0.1" min="0.1" max="1000" value="10.0">
-            <button id="jog-plus-btn" type="button" class="btn btn-secondary" data-idle-only="1">&lsaquo; Jog +</button>
-            <button id="jog-minus-btn" type="button" class="btn btn-secondary" data-idle-only="1">Jog &minus; &rsaquo;</button>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 3. MANUELLE MESSUNG -->
-    <section class="card">
-      <div class="section-head">
-        <h2>Manuelle Messung</h2>
-        <div class="run-meta">
-          <strong>CSV-Datei:</strong> <span id="manual-csv-path" class="mono">–</span>
-        </div>
-      </div>
-
-      <div class="tls-bar">
-        <div class="scan-box">
-          <label for="manual-label-input"><strong>Punkt-Name / Notiz:</strong></label>
-          <input id="manual-label-input" type="text" placeholder="optional (z. B. P1, Nullpunkt)">
-          <button id="manual-measure-btn" type="button" class="btn btn-primary" data-idle-only="1">Messung aufnehmen</button>
-          <button id="manual-reset-btn" type="button" class="btn btn-secondary">Liste leeren / Neue CSV</button>
-        </div>
-      </div>
-
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>#</th>
-              <th>Punkt</th>
-              <th>Schlitten [mm]</th>
-              <th>&Delta;d<sub>IFM</sub> [mm]</th>
-              <th>Strahl [%]</th>
-              <th>T [°C]</th>
-              <th>p [hPa]</th>
-              <th>RH [%]</th>
-              <th>Zeit (UTC)</th>
-            </tr>
-          </thead>
-          <tbody id="manual-tbody">
-            <tr><td colspan="9" class="muted">Noch keine manuellen Messungen aufgenommen.</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <!-- 4. MESSREIHE & TLS -->
-    <section class="card">
-      <div class="section-head">
-        <h2>Messreihe &amp; TLS-Scan</h2>
-        <div class="run-meta">
-          <strong>Aktiver Lauf:</strong> <span id="active-run">–</span> &nbsp;|&nbsp;
-          <strong>Schritt:</strong> <span id="step-progress">0 / 0</span>
-        </div>
-      </div>
-
-      <div class="seq-form-row">
-        <div>
-          <label for="operator-input">Bedienperson *</label>
-          <input id="operator-input" type="text" placeholder="z. B. Pascal">
-        </div>
-        <div>
-          <label for="target-color-select">Zieltafel-Farbe *</label>
-          <select id="target-color-select">
-            <option value="white">white (Weiß)</option>
-            <option value="grey">grey (Grau)</option>
-            <option value="green">green (Grün)</option>
-            <option value="black">black (Schwarz)</option>
-          </select>
-        </div>
-        <div>
-          <label for="target-id-input">Tafel-ID (optional)</label>
-          <input id="target-id-input" type="text" placeholder="z. B. board_white_01">
-        </div>
-        <div>
-          <label for="calib-ref-input">Kalibrier-Referenz (optional)</label>
-          <input id="calib-ref-input" type="text" placeholder="z. B. tracker_2026_12">
-        </div>
-      </div>
-
-      <div class="seq-steps-row">
-        <div class="steps-input-wrap">
-          <label for="steps-input">Sollpositionen [mm] (kommagetrennt, <span id="steps-range">0–4500</span> mm)</label>
-          <textarea id="steps-input" rows="2">0, 500, 1000, 1500, 2000, 2500, 3000, 3500, 4000, 4500</textarea>
-        </div>
-        <div class="seq-actions">
-          <button id="seq-start-btn" type="button" class="btn btn-success btn-lg" data-idle-only="1">Messreihe starten</button>
-          <button id="abort-seq-btn" type="button" class="btn btn-danger">Abbrechen</button>
-          <button id="reset-seq-btn" type="button" class="btn btn-secondary">Neuer Lauf / Reset</button>
-        </div>
-      </div>
-
-      <div id="auto-scan-panel" class="subpanel auto-scan hidden">
-        <div class="auto-scan-head">
-          <label class="check-line">
-            <input id="auto-scan-check" type="checkbox">
-            <strong>Scanner automatisch steuern</strong>
-          </label>
-          <span id="scanner-sim-tag" class="badge badge-warn hidden">SIMULATION – keine echten Scans</span>
-          <button id="scanner-connect-btn" type="button" class="btn btn-secondary btn-sm">Scanner verbinden</button>
-        </div>
-        <div id="auto-scan-options" class="hidden">
-          <div class="auto-scan-grid">
-            <div><label for="scan-resolution">Auflösung</label><select id="scan-resolution"></select></div>
-            <div><label for="scan-quality">Qualität</label><select id="scan-quality"></select></div>
-            <div><label for="scan-hz-from">Horizontal von [°]</label><input id="scan-hz-from" type="number" min="0" max="181" step="1" value="0"></div>
-            <div><label for="scan-hz-to">Horizontal bis [°]</label><input id="scan-hz-to" type="number" min="0" max="181" step="1" value="181"></div>
-            <div><label for="scan-v-from">Vertikal von [°]</label><input id="scan-v-from" type="number" min="0" max="360" step="1" value="20"></div>
-            <div><label for="scan-v-to">Vertikal bis [°]</label><input id="scan-v-to" type="number" min="0" max="360" step="1" value="340"></div>
-            <div><label for="scan-repetitions">Scans je Position</label><input id="scan-repetitions" type="number" min="1" max="20" step="1" value="1"></div>
-          </div>
-          <label class="check-line">
-            <input id="cables-check" type="checkbox">
-            Kabel am drehenden Scankopf sind frei, der Not-Aus ist in Griffweite und eine Person bleibt im Raum.
-          </label>
-        </div>
-      </div>
-
-      <hr class="panel-divider">
-
-      <div class="tls-bar">
-        <div id="auto-scan-progress" class="hidden"><strong>Automatischer Scan:</strong> <span id="auto-scan-progress-text">–</span></div>
-        <div id="manual-scan-box" class="scan-box">
-          <label for="scan-id-input"><strong>TLS Scan-ID:</strong></label>
-          <input id="scan-id-input" type="text" placeholder="z. B. SCAN_001">
-          <button id="confirm-scan-btn" type="button" class="btn btn-primary">Scan bestätigen</button>
-        </div>
-        <div id="retry-notice" class="banner banner-warn hidden">
-          <span>
-            Drift-Grenzwert überschritten (<code>INVALID</code>): <strong id="drift-value-text">–</strong> mm.
-          </span>
-          <button id="retry-step-btn" type="button" class="btn btn-warning">Schritt wiederholen (Retry)</button>
-        </div>
-      </div>
-
-      <div class="viz-chart-box">
-        <div class="viz-chart-head">
-          <strong id="chart-title">Messwerte-Visualisierung</strong>
-          <span id="chart-subtitle" class="hint-inline">Zeigt Drift (µm) bei Messreihen bzw. Δd_IFM − Position bei manuellen Messungen</span>
-        </div>
-        <svg id="chart-viz-svg" viewBox="0 0 1000 180" preserveAspectRatio="xMidYMid meet"></svg>
-      </div>
-
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>#</th>
-              <th>Soll [mm]</th>
-              <th>IFM Pre [mm]</th>
-              <th>IFM Post [mm]</th>
-              <th>Drift [mm]</th>
-              <th>Scan-ID</th>
-              <th>Status</th>
-            </tr>
-          </thead>
-          <tbody id="steps-tbody">
-            <tr><td colspan="7" class="muted">Noch keine Schritte in diesem Lauf.</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <!-- 5. PROJEKT-HISTORIE & DIAGNOSE-LOG -->
-    <details id="project-history-details" class="card log-panel">
-      <summary class="log-summary">
-        <span>Projekt-Historie (<span id="project-history-summary">0 Messreihen · 0 manuelle CSVs</span>)</span>
-      </summary>
-      <div id="project-history-list" class="project-history-list">Noch keine gespeicherten Dateien in diesem Projekt.</div>
-    </details>
-
-    <details id="log-panel" class="card log-panel">
-      <summary class="log-summary">
-        <span>System-Log &amp; Hardware-Diagnose</span>
-        <button id="log-refresh-btn" type="button" class="btn btn-secondary btn-sm">Aktualisieren</button>
-      </summary>
-      <pre id="log-console" class="log-console">Lade System-Log…</pre>
-    </details>
-  </main>
+  <footer class="statusbar">
+    <div id="feedback-bar" class="feedback hidden" role="status"></div>
+  </footer>
 
   <!-- EINSTELLUNGS-DIALOG -->
   <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">

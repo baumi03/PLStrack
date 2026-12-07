@@ -133,7 +133,13 @@
     resumeSeqBtn: document.getElementById("resume-seq-btn"),
     autoScanPanel: document.getElementById("auto-scan-panel"),
     autoScanCheck: document.getElementById("auto-scan-check"),
-    autoScanOptions: document.getElementById("auto-scan-options"),
+    manualScanRadio: document.getElementById("manual-scan-radio"),
+    autoScanLabel: document.getElementById("auto-scan-label"),
+    scannerManualHint: document.getElementById("scanner-manual-hint"),
+    scanResolutionText: document.getElementById("scan-resolution-text"),
+    scanQualityText: document.getElementById("scan-quality-text"),
+    cablesRow: document.getElementById("cables-row"),
+    runProgress: document.getElementById("run-progress"),
     scannerSimTag: document.getElementById("scanner-sim-tag"),
     scannerConnectBtn: document.getElementById("scanner-connect-btn"),
     scanResolution: document.getElementById("scan-resolution"),
@@ -149,8 +155,7 @@
     manualScanBox: document.getElementById("manual-scan-box"),
     setScannerMode: document.getElementById("set-scanner-mode"),
 
-    logPanel: document.getElementById("log-panel"),
-    logRefreshBtn: document.getElementById("log-refresh-btn"),
+    logPane: document.getElementById("pane-log"),
     logConsole: document.getElementById("log-console"),
   };
 
@@ -297,19 +302,20 @@
     ABORTED: "Scan abgebrochen",
   };
 
-  function fillOptions(select, values, preferred) {
-    const key = values.join("|");
-    if (select.dataset.key === key) { return; }
-    const previous = select.value;
-    select.dataset.key = key;
-    select.innerHTML = "";
-    values.forEach(function (value) {
-      const opt = document.createElement("option");
-      opt.value = value;
-      opt.textContent = value;
-      select.appendChild(opt);
-    });
-    select.value = values.includes(previous) ? previous : (values.includes(preferred) ? preferred : values[0]);
+  // Step sliders hold the options offered by the scanner; the value is the option index.
+  function stepValue(slider) {
+    return (slider.dataset.options || "").split("|")[Number(slider.value)] || "";
+  }
+
+  function fillSteps(slider, output, values, preferred) {
+    const options = values.join("|");
+    if (slider.dataset.options !== options) {
+      const previous = stepValue(slider);
+      slider.dataset.options = options;
+      slider.max = String(values.length - 1);
+      slider.value = String(Math.max(0, values.indexOf(values.includes(previous) ? previous : preferred)));
+    }
+    output.textContent = stepValue(slider) || "–";
   }
 
   function renderScanner(status, seqState, isIdle) {
@@ -321,8 +327,7 @@
 
     if (isManual) {
       setStatusPill(el.scannerStatusBadge, el.scannerStatusText, "Manuell", "neutral", "Scans werden von Hand ausgelöst und bestätigt");
-      el.autoScanCheck.checked = false;
-      el.cablesCheck.checked = false;
+      el.manualScanRadio.checked = true;
     } else {
       const readyText = scanner.mode === "mock" ? "Mock" : "Bereit";
       const text = scanner.busy ? phaseText : (scanner.connected ? readyText : "Getrennt");
@@ -332,26 +337,34 @@
     }
 
     el.autoScanPanel.classList.toggle("hidden", isManual);
+    el.scannerManualHint.classList.toggle("hidden", !isManual);
+    el.scannerConnectBtn.classList.toggle("hidden", isManual);
+    el.autoScanLabel.title = isManual
+      ? "Zuerst in den Einstellungen den Scanner-Modus wählen"
+      : "LK5Control startet jeden Scan selbst";
+    el.manualScanRadio.disabled = !isIdle;
+    el.autoScanCheck.disabled = !isIdle || isManual;
     el.scannerSimTag.classList.toggle("hidden", scanner.mode !== "mock");
-    el.autoScanOptions.classList.toggle("hidden", !el.autoScanCheck.checked);
     el.autoScanPanel.querySelectorAll("input, select").forEach(function (input) {
-      input.disabled = !isIdle;
+      input.disabled = !isIdle || !scanner.info;
     });
     if (scanner.info) {
-      fillOptions(el.scanResolution, scanner.info.resolutions, "high");
-      fillOptions(el.scanQuality, scanner.info.qualities, "normal");
-    } else {
-      el.cablesCheck.checked = false;
-      el.cablesCheck.disabled = true;
+      fillSteps(el.scanResolution, el.scanResolutionText, scanner.info.resolutions, "high");
+      fillSteps(el.scanQuality, el.scanQualityText, scanner.info.qualities, "normal");
     }
+    if (scanner.automatic_run) { el.autoScanCheck.checked = true; }
+    const autoSelected = el.autoScanCheck.checked;
+    el.cablesRow.classList.toggle("hidden", !(isIdle && autoSelected));
+    el.cablesCheck.disabled = !scanner.info;
+    if (!isIdle || !autoSelected || !scanner.info) { el.cablesCheck.checked = false; }
     el.scannerConnectBtn.textContent = scanner.connected ? "Scanner trennen" : "Scanner verbinden";
     el.scannerConnectBtn.disabled = !isIdle || Boolean(scanner.busy);
 
-    el.manualScanBox.classList.toggle("hidden", Boolean(scanner.automatic_run));
+    el.manualScanBox.classList.toggle("hidden", Boolean(scanner.automatic_run) || autoSelected);
     el.autoScanProgress.classList.toggle("hidden", !scanner.automatic_run);
     el.autoScanProgressText.textContent = scanner.busy || isPaused
       ? phaseText + " (" + job.scan_name + ")"
-      : "Wartet auf die nächste Messung";
+      : (seqState === "COMPLETED" ? "Messreihe abgeschlossen" : "Wartet auf die nächste Messung");
 
     el.pauseBanner.classList.toggle("hidden", !isPaused);
     el.pauseReasonText.textContent = status.pause_reason || "–";
@@ -396,7 +409,7 @@
       el.warmupDisplay.textContent = mm + ":" + ss + " (Aufwärmen…)";
       el.warmupDisplay.className = "mono status-invalid";
     } else {
-      el.warmupDisplay.textContent = "00:00 (Aufgewärmt – bereit)";
+      el.warmupDisplay.textContent = "Aufgewärmt – bereit";
       el.warmupDisplay.className = "mono status-ok";
     }
     updateSeqStartAvailability();
@@ -514,6 +527,18 @@
     });
   }
 
+  const STATE_TEXT = {
+    IDLE: "Bereit",
+    HOMING: "Referenzfahrt",
+    MOVING_TO_STEP: "Fährt zur Position",
+    SETTLING: "Beruhigung",
+    READY_FOR_TLS: "Bereit für Scan",
+    POST_SCAN_VERIFY: "Kontrollmessung",
+    PAUSED: "Pausiert",
+    COMPLETED: "Abgeschlossen",
+    FAULT_LATCHED: "Fehlersperre",
+  };
+
   function renderStatus(status) {
     lastStatus = status;
     const seqState = status.sequence_state || "UNKNOWN";
@@ -522,7 +547,11 @@
     const isIdle = seqState === "IDLE" && faultState === "NONE";
     const isActiveSeq = ["HOMING", "MOVING_TO_STEP", "SETTLING", "READY_FOR_TLS", "POST_SCAN_VERIFY", "PAUSED"].includes(seqState);
 
-    el.seqState.textContent = seqState;
+    const isAutoRun = Boolean(status.scanner && status.scanner.automatic_run);
+    el.seqState.textContent = seqState === "READY_FOR_TLS" && isAutoRun ? "Scan" : (STATE_TEXT[seqState] || seqState);
+    el.seqState.title = seqState;
+    el.runProgress.max = Math.max(1, status.total_steps || 0);
+    el.runProgress.value = status.current_step_idx || 0;
     el.activeRun.textContent = status.active_run_id || "–";
     el.stepProgress.textContent = String(status.current_step_idx || 0) + " / " + String(status.total_steps || 0);
 
@@ -736,7 +765,7 @@
       const data = await apiRequest("GET", "/api/logs");
       const lines = data.lines || [];
       el.logConsole.textContent = lines.length > 0 ? lines.join("\n") : "Keine Log-Einträge vorhanden.";
-      el.logConsole.scrollTop = el.logConsole.scrollHeight;
+      el.logPane.scrollTop = el.logPane.scrollHeight;
     } catch (err) {
       el.logConsole.textContent = "Log-Abruf fehlgeschlagen: " + err.message;
     }
@@ -1189,6 +1218,15 @@
     const steps = parseStepsList();
     const autoScan = el.autoScanCheck.checked;
     const cablesConfirmed = el.cablesCheck.checked;
+    if (autoScan && !cablesConfirmed) {
+      const connected = Boolean(lastStatus && lastStatus.scanner && lastStatus.scanner.connected);
+      showFeedback(
+        connected ? "Vor dem Start bestätigen, dass die Kabel am Scankopf frei sind." : "Zuerst mit dem Scanner verbinden.",
+        true
+      );
+      (connected ? el.cablesCheck : el.scannerConnectBtn).focus();
+      return;
+    }
     // Each automatic run needs its own confirmation.
     el.cablesCheck.checked = false;
     runAction(
@@ -1199,8 +1237,8 @@
         cables_confirmed: cablesConfirmed,
         scan_repetitions: el.scanRepetitions.valueAsNumber,
         scan_settings: {
-          resolution: el.scanResolution.value,
-          quality: el.scanQuality.value,
+          resolution: stepValue(el.scanResolution),
+          quality: stepValue(el.scanQuality),
           hz_from_deg: el.scanHzFrom.valueAsNumber,
           hz_to_deg: el.scanHzTo.valueAsNumber,
           v_from_deg: el.scanVFrom.valueAsNumber,
@@ -1217,9 +1255,11 @@
     );
   });
 
-  el.autoScanCheck.addEventListener("change", function () {
-    el.autoScanOptions.classList.toggle("hidden", !el.autoScanCheck.checked);
-    el.cablesCheck.checked = false;
+  [el.manualScanRadio, el.autoScanCheck].forEach(function (radio) {
+    radio.addEventListener("change", function () {
+      el.cablesCheck.checked = false;
+      if (lastStatus) { renderStatus(lastStatus); }
+    });
   });
   // A changed scan window or step list invalidates the cable confirmation.
   [
@@ -1228,6 +1268,11 @@
   ].forEach(function (input) {
     input.addEventListener("input", function () { el.cablesCheck.checked = false; });
   });
+  [[el.scanResolution, el.scanResolutionText], [el.scanQuality, el.scanQualityText]].forEach(function (pair) {
+    pair[0].addEventListener("input", function () { pair[1].textContent = stepValue(pair[0]); });
+  });
+
+  el.cablesCheck.addEventListener("change", function () { showFeedback("", false); });
 
   el.scannerConnectBtn.addEventListener("click", function () {
     const connected = Boolean(lastStatus && lastStatus.scanner && lastStatus.scanner.connected);
@@ -1397,21 +1442,120 @@
     });
   }
 
-  if (el.logPanel) {
-    el.logPanel.addEventListener("toggle", function () {
-      if (el.logPanel.open) { refreshLogs(); }
+  // --- Workspace layout: panels, splitters, sections and tabs (stored per computer) ---
+  const LAYOUT_KEY = "lk5_layout";
+  const DEFAULT_LAYOUT = {
+    left: 350,
+    bottom: 165,
+    strip: true,
+    panels: { project: true, settings: true, data: true },
+    sections: { run: true, position: true, scan: true, env: false },
+  };
+  const workspace = document.getElementById("workspace");
+  const sections = Array.from(document.querySelectorAll("details[data-section]"));
+
+  function loadLayout() {
+    let saved = {};
+    try {
+      saved = JSON.parse(localStorage.getItem(LAYOUT_KEY)) || {};
+    } catch (_err) {
+      saved = {};
+    }
+    return Object.assign({}, DEFAULT_LAYOUT, saved, {
+      panels: Object.assign({}, DEFAULT_LAYOUT.panels, saved.panels),
+      sections: Object.assign({}, DEFAULT_LAYOUT.sections, saved.sections),
     });
-    window.setInterval(function () {
-      if (el.logPanel.open) { refreshLogs(); }
-    }, 2000);
   }
-  if (el.logRefreshBtn) {
-    el.logRefreshBtn.addEventListener("click", function (event) {
+  let layout = loadLayout();
+
+  function clamp(value, min, max) {
+    return Math.round(Math.max(min, Math.min(Math.max(min, max), Number(value) || min)));
+  }
+
+  function applyLayout() {
+    const leftPx = clamp(layout.left, 280, workspace.clientWidth * 0.5);
+    const bottomPx = clamp(layout.bottom, 110, workspace.clientHeight * 0.7);
+    workspace.style.setProperty("--left-w", leftPx + "px");
+    workspace.style.setProperty("--bottom-h", bottomPx + "px");
+    ["project", "settings", "data"].forEach(function (name) {
+      document.getElementById("panel-" + name).classList.toggle("hidden", !layout.panels[name]);
+      document.querySelector("[data-panel='" + name + "']").setAttribute("aria-pressed", String(layout.panels[name]));
+    });
+    const leftVisible = layout.panels.project || layout.panels.settings;
+    document.getElementById("col-left").classList.toggle("hidden", !leftVisible);
+    document.getElementById("split-left").classList.toggle("hidden", !leftVisible);
+    document.getElementById("split-bottom").classList.toggle("hidden", !layout.panels.data);
+    document.getElementById("command-strip").classList.toggle("hidden", !layout.strip);
+    sections.forEach(function (section) { section.open = layout.sections[section.dataset.section]; });
+  }
+
+  function saveLayout() {
+    localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout));
+    applyLayout();
+  }
+
+  function bindSplitter(id, key, sizeAt, arrows) {
+    const splitter = document.getElementById(id);
+    splitter.addEventListener("pointerdown", function (event) {
       event.preventDefault();
-      event.stopPropagation();
-      refreshLogs();
+      splitter.setPointerCapture(event.pointerId);
+    });
+    splitter.addEventListener("pointermove", function (event) {
+      if (splitter.hasPointerCapture(event.pointerId)) {
+        layout[key] = sizeAt(event, workspace.getBoundingClientRect());
+        applyLayout();
+      }
+    });
+    splitter.addEventListener("pointerup", saveLayout);
+    splitter.addEventListener("keydown", function (event) {
+      if (arrows[event.key]) {
+        event.preventDefault();
+        layout[key] += arrows[event.key];
+        saveLayout();
+      }
     });
   }
+  bindSplitter("split-left", "left", function (event, box) { return event.clientX - box.left; }, { ArrowLeft: -20, ArrowRight: 20 });
+  bindSplitter("split-bottom", "bottom", function (event, box) { return box.bottom - event.clientY; }, { ArrowUp: 20, ArrowDown: -20 });
+
+  document.querySelectorAll("[data-panel]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      layout.panels[btn.dataset.panel] = !layout.panels[btn.dataset.panel];
+      saveLayout();
+    });
+  });
+  sections.forEach(function (section) {
+    section.querySelector("summary").addEventListener("click", function (event) {
+      event.preventDefault();
+      layout.sections[section.dataset.section] = !section.open;
+      saveLayout();
+    });
+  });
+  document.getElementById("strip-toggle-btn").addEventListener("click", function () {
+    layout.strip = !layout.strip;
+    saveLayout();
+  });
+  document.getElementById("layout-reset-btn").addEventListener("click", function () {
+    localStorage.removeItem(LAYOUT_KEY);
+    layout = loadLayout();
+    applyLayout();
+  });
+  window.addEventListener("resize", applyLayout);
+  applyLayout();
+
+  const tabs = Array.from(document.querySelectorAll(".dock-tabs [role='tab']"));
+  tabs.forEach(function (tab) {
+    tab.addEventListener("click", function () {
+      tabs.forEach(function (other) {
+        other.setAttribute("aria-selected", String(other === tab));
+        document.getElementById(other.getAttribute("aria-controls")).classList.toggle("hidden", other !== tab);
+      });
+      if (tab.id === "tab-log") { refreshLogs(); }
+    });
+  });
+  window.setInterval(function () {
+    if (layout.panels.data && !el.logPane.classList.contains("hidden")) { refreshLogs(); }
+  }, 2000);
 
   if (el.projectNewToggleBtn && el.projectNewPopover) {
     el.projectNewToggleBtn.addEventListener("click", function () {
