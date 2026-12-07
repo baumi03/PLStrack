@@ -81,6 +81,11 @@ class RunPlan:
         }
 
 
+# Pillars P1 to P9: horizontal distance from P1 in mm (network measurement, 2026-11-17).
+# P9 is next to the stage, the interferometer stands behind it.
+PILLARS_MM = (0, 3737, 7482, 11240, 14996, 18737, 22483, 26230, 29980)
+
+
 class BridgeController:
     """Thread-safe controller coordinating interferometer, environment, and stage backends."""
 
@@ -118,9 +123,8 @@ class BridgeController:
         self._dll_returns_compensated_air = bool(
             self._config.get("dll_returns_compensated_air", True)
         )
-        self._tls_origin_to_stage_zero_mm = float(
-            self._config.get("tls_origin_to_stage_zero_mm", 29980.0)
-        )
+        self._pls_pillar = self.validate_pillar(self._config.get("pls_pillar", 1))
+        self._p9_to_stage_zero_mm = float(self._config.get("p9_to_stage_zero_mm", 4500.0))
         self._min_tls_distance_mm = float(self._config.get("min_tls_distance_mm", 1500.0))
         self._settle_window_size = max(1, int(self._config.get("settle_window_size", 10)))
         self._settle_sigma_mm = float(self._config.get("settle_sigma_mm", 0.005))
@@ -1089,6 +1093,8 @@ class BridgeController:
                 "ifm_connected": self._ifm_connected,
                 "stage_connected": self._stage_connected,
                 "soft_limits_mm": [self._soft_min_mm, self._soft_max_mm],
+                "pillars_mm": list(PILLARS_MM),
+                "pls_pillar": self._pls_pillar,
                 "ifm": self._latest_ifm.to_dict() if self._latest_ifm is not None else None,
                 "env": self._latest_env.to_dict() if self._latest_env is not None else None,
                 "stage": self._latest_stage.to_dict() if self._latest_stage is not None else None,
@@ -1332,10 +1338,16 @@ class BridgeController:
             step_val = self._validate_finite_float(val, f"steps_mm[{idx}]")
             self._validate_soft_limit(step_val)
             # The PLS stands opposite the interferometer: positive positions approach it.
-            pls_dist = self._tls_origin_to_stage_zero_mm - step_val
+            pls_dist = (
+                PILLARS_MM[-1]
+                - PILLARS_MM[self._pls_pillar - 1]
+                + self._p9_to_stage_zero_mm
+                - step_val
+            )
             if pls_dist < self._min_tls_distance_mm:
                 raise ValidationError(
-                    f"Position {step_val:.0f} mm: Abstand zum PLS wäre {pls_dist:.0f} mm, "
+                    f"Position {step_val:.0f} mm: Abstand zum PLS auf P{self._pls_pillar} "
+                    f"wäre {pls_dist:.0f} mm, "
                     f"Mindestabstand ist {self._min_tls_distance_mm:.0f} mm"
                 )
             validated_steps.append(step_val)
@@ -1448,6 +1460,7 @@ class BridgeController:
                 target_id=target_id,
                 calibration_ref_id=calibration_ref_id,
                 scanner_metadata=scanner_metadata,
+                pls_pillar=f"P{self._pls_pillar}",
             )
         except FileExistsError as exc:
             raise StateConflictError(f"Run directory already exists: {exc}") from exc
@@ -1670,6 +1683,23 @@ class BridgeController:
     def disconnect_scanner(self) -> Dict[str, Any]:
         """Disconnect the scanner in IDLE or while the run is paused."""
         return self._scanner_command("disconnect")
+
+    @staticmethod
+    def validate_pillar(value: Any) -> int:
+        """Return the pillar number 1..9 the PLS stands on."""
+        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= len(PILLARS_MM):
+            raise ValidationError(f"Standort des PLS: Pfeiler 1 bis {len(PILLARS_MM)}")
+        return value
+
+    def set_pls_pillar(self, pillar: int) -> None:
+        """Set the pillar the PLS stands on; only without run and time plan."""
+        pillar = self.validate_pillar(pillar)
+        with self._state_lock:
+            if self._sequence_state != SequenceState.IDLE or self._plan is not None:
+                raise StateConflictError("Standort nur ohne Messreihe und Zeitplan änderbar")
+            self._pls_pillar = pillar
+            # Rejects a run whose distances were checked for the previous pillar.
+            self._motion_generation += 1
 
     def replace_scanner(self, scanner: Optional[ScanRunner]) -> None:
         """Swap the PLS in IDLE without touching stage and interferometer."""

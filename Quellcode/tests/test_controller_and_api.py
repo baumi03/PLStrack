@@ -47,7 +47,7 @@ def _make_test_config(tmp_path: Path, **overrides: Any) -> Dict[str, Any]:
         "target_tolerance_mm": 0.25,
         "default_speed_mm_s": 100.0,
         "jog_step_mm": 10.0,
-        "tls_origin_to_stage_zero_mm": 29980.0,
+        "p9_to_stage_zero_mm": 4500.0,
         "min_tls_distance_mm": 1500.0,
         "default_steps_mm": [0.0, 500.0, 1000.0],
         "settle_window_size": 5,
@@ -333,7 +333,8 @@ def test_fault_latches_limit_comm_and_watchdogs(tmp_path: Path) -> None:
 def test_validation_rejections_and_auth_enforcement(tmp_path: Path) -> None:
     server, thread, url, ctrl, _mock = _start_live_server(
         tmp_path,
-        tls_origin_to_stage_zero_mm=5000.0,
+        pls_pillar=9,
+        p9_to_stage_zero_mm=5000.0,
         min_tls_distance_mm=1500.0,
     )
     token = server.session_token

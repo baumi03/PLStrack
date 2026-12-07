@@ -17,7 +17,6 @@
     <symbol id="i-new" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-zero" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v6M12 16v6M2 12h6M16 12h6"/></symbol>
     <symbol id="i-home" viewBox="0 0 24 24"><path d="M20 4v16M4 12h12M11 7l5 5-5 5"/></symbol>
-    <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/></symbol>
     <symbol id="i-laser" viewBox="0 0 24 24"><rect x="2" y="8" width="9" height="8" rx="1.5"/><path d="M11 12h5M19 8l3 4-3 4-3-4z"/></symbol>
     <symbol id="i-stage" viewBox="0 0 24 24"><path d="M2 18h20M6 18v3M18 18v3"/><rect x="7" y="9" width="10" height="6" rx="1"/></symbol>
     <symbol id="i-scan" viewBox="0 0 24 24"><path d="M12 20L3 7a15 15 0 0 1 18 0zM12 20V4"/></symbol>
@@ -38,7 +37,6 @@
         <button id="scanner-status-badge" type="button" data-connection="pls" class="status-tile badge-neutral" title="PLS-Status">
           <svg class="ico"><use href="#i-scan"/></svg><span>PLS</span><strong id="scanner-status-text">Manuell</strong>
         </button>
-        <button id="scanner-connect-btn" type="button" class="tool tool-connect" title="PLS verbinden"><svg class="ico"><use href="#i-plug"/></svg><span id="scanner-connect-text">Verbinden</span></button>
       </div>
       <div class="strip-caption">Verbindung</div>
     </div>
@@ -205,6 +203,9 @@
         <div class="dock-body">
           <details class="section" data-section="pls-manual">
             <summary>Manuelle Steuerung <span id="head-info" class="summary-info">–</span></summary>
+            <label class="pillar-row">Standort
+              <select id="pls-pillar-select" title="Messpfeiler, auf dem der PLS steht. Geht auch durch Ziehen in der Grafik."></select>
+            </label>
             <p id="head-lock" class="hint-inline head-lock">–</p>
             <fieldset id="head-controls" class="align-group">
               <legend>Horizontale Ausrichtung</legend>

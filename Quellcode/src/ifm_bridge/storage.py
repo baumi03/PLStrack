@@ -343,6 +343,7 @@ class RunStorage:
         run_id: Optional[str] = None,
         git_commit: Optional[str] = None,
         scanner_metadata: Optional[Dict[str, Any]] = None,
+        pls_pillar: Optional[str] = None,
     ) -> RunStorage:
         """Create a brand-new run folder; raises FileExistsError if it already exists."""
         resolved_run_id = run_id if run_id is not None else make_run_id(target_color)
@@ -375,6 +376,8 @@ class RunStorage:
             "operator": operator.strip(),
             "git_commit": resolved_commit,
         }
+        if pls_pillar is not None:
+            metadata["pls_pillar"] = pls_pillar
         if scanner_metadata is not None:
             metadata["scanner"] = scanner_metadata
 

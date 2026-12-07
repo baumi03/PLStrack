@@ -431,6 +431,7 @@ _EDITABLE_SETTING_KEYS = (
     "stage_mode",
     "env_mode",
     "scanner_mode",
+    "pls_pillar",
     "serial_port",
     "baudrate",
     "e1735a_laser_sense",
@@ -478,6 +479,7 @@ def _apply_settings(srv: BridgeHTTPServer, payload: Dict[str, Any]) -> Dict[str,
     new_cfg["scanner_mode"] = new_cfg.get("scanner_mode") or "manual"
     if new_cfg["scanner_mode"] not in ("manual", "mock"):
         raise ValidationError("scanner_mode must be 'manual' or 'mock'")
+    new_cfg["pls_pillar"] = BridgeController.validate_pillar(new_cfg.get("pls_pillar", 1))
     limits = new_cfg.get("soft_limits_mm")
     if not isinstance(limits, list) or len(limits) != 2 or float(limits[0]) >= float(limits[1]):
         raise ValidationError("Soft-Limits: Min muss kleiner als Max sein")
@@ -490,8 +492,10 @@ def _apply_settings(srv: BridgeHTTPServer, payload: Dict[str, Any]) -> Dict[str,
     new_cfg["wut_port"] = int(new_cfg.get("wut_port", 80))
 
     changed_keys = [key for key in _EDITABLE_SETTING_KEYS if key in payload]
-    if changed_keys == ["scanner_mode"]:
+    if set(changed_keys) <= {"scanner_mode", "pls_pillar"}:
         # Only the PLS changes: stage reference and interferometer zero stay valid.
+        if new_cfg["pls_pillar"] != status["pls_pillar"]:
+            srv.controller.set_pls_pillar(new_cfg["pls_pillar"])
         if new_cfg["scanner_mode"] != status["scanner"]["mode"]:
             srv.controller.replace_scanner(_build_scanner(new_cfg))
     else:

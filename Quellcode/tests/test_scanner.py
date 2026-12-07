@@ -367,10 +367,26 @@ def test_api_routes_and_scanner_mode(tmp_path: Path) -> None:
         assert post("/api/scanner/connect")[0] == 409
         assert post("/api/settings", {"scanner_mode": "mock"})[1]["scanner"]["mode"] == "mock"
 
-        # Other devices are reconnected with a new controller; the PLS mode is kept.
+        # The pillar decides the PLS distance: from P9 only 4500 - 1500 = 3000 mm are allowed.
+        for wrong in (0, 10, True, "3"):
+            assert post("/api/settings", {"pls_pillar": wrong})[0] == 400
+        run = {"target_color": "white", "operator": "T", "checklist_confirmed": True}
+        assert post("/api/settings", {"pls_pillar": 9})[1]["pls_pillar"] == 9
+        assert server.controller is ctrl
+        assert json.loads(config_path.read_text(encoding="utf-8"))["pls_pillar"] == 9
+        assert "P9" in str(post("/api/sequence/start", {**run, "steps_mm": [3100.0]})[1])
+        assert post("/api/settings", {"pls_pillar": 8})[0] == 200
+        assert post("/api/sequence/start", {**run, "steps_mm": [3100.0]})[0] == 200
+        metadata = next((tmp_path / "data").rglob("metadata.json"))
+        assert json.loads(metadata.read_text(encoding="utf-8"))["pls_pillar"] == "P8"
+        assert post("/api/settings", {"pls_pillar": 1})[0] == 409
+        assert post("/api/sequence/abort")[0] == 200
+
+        # Other devices are reconnected with a new controller; PLS mode and pillar are kept.
         status = post("/api/settings", {"soft_limits_mm": [0.0, 4000.0]})[1]
         assert server.controller is not ctrl
         assert status["scanner"]["mode"] == "mock"
+        assert status["pls_pillar"] == 8
     finally:
         server.shutdown()
         server.server_close()

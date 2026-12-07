@@ -144,8 +144,7 @@
     cablesRow: document.getElementById("cables-row"),
     runProgress: document.getElementById("run-progress"),
     scannerSimTag: document.getElementById("scanner-sim-tag"),
-    scannerConnectBtn: document.getElementById("scanner-connect-btn"),
-    scannerConnectText: document.getElementById("scanner-connect-text"),
+    plsPillarSelect: document.getElementById("pls-pillar-select"),
     scanResolution: document.getElementById("scan-resolution"),
     scanQuality: document.getElementById("scan-quality"),
     scanHzFrom: document.getElementById("scan-hz-from"),
@@ -348,6 +347,7 @@
   }
 
   function renderScanner(status, seqState, isIdle) {
+    renderPillarSelect(status);
     const scanner = status.scanner || { mode: "manual" };
     const isManual = scanner.mode === "manual";
     const isPaused = seqState === "PAUSED";
@@ -367,7 +367,6 @@
     }
 
     el.scannerManualHint.classList.toggle("hidden", !isManual);
-    el.scannerConnectBtn.classList.toggle("hidden", isManual);
     el.autoScanLabel.title = isManual
       ? "Zuerst oben links auf „PLS“ klicken und den Modus wählen"
       : "PLStrack startet jeden Scan selbst";
@@ -387,9 +386,6 @@
     el.cablesRow.classList.toggle("hidden", !(isIdle && autoSelected));
     el.cablesCheck.disabled = !scanner.info;
     if (!isIdle || !autoSelected || !scanner.info) { el.cablesCheck.checked = false; }
-    el.scannerConnectText.textContent = scanner.connected ? "Trennen" : "Verbinden";
-    el.scannerConnectBtn.title = scanner.connected ? "PLS trennen" : "PLS verbinden";
-    el.scannerConnectBtn.disabled = !isIdle || Boolean(scanner.busy);
 
     el.manualScanBox.classList.toggle("hidden", autoSelected);
     el.manualScanHint.classList.toggle("hidden", !autoSelected);
@@ -424,7 +420,7 @@
     if (scanner.mode === "manual") {
       lock = "PLS-Modus „Manuell“: Den PLS direkt am Gerät ausrichten.";
     } else if (!scanner.connected) {
-      lock = (head.error ? head.error + ". " : "") + "Zuerst oben den PLS verbinden.";
+      lock = (head.error ? head.error + ". " : "") + "Zuerst oben links auf „PLS“ klicken und verbinden.";
     } else if (!noRun) {
       lock = "Während einer Messreihe oder Fehlersperre gesperrt.";
     } else if (!head.referenced && !head.action) {
@@ -973,8 +969,81 @@
     el.projectSelect.disabled = !isIdle;
   }
 
-  // Pillars P1 to P9: horizontal distance from P1 in mm (network measurement, 2026-11-17).
-  const PILLARS_MM = [0, 3737, 7482, 11240, 14996, 18737, 22483, 26230, 29980];
+  // --- PLS position: pillar P1 to P9, chosen in the list or by dragging in the graphic ---
+  let plsDragX = null; // x in the graphic while the PLS is dragged
+
+  function pillarPositions(status) {
+    const pillars = status.pillars_mm;
+    return pillars.map(function (mm) { return 36 + (mm / pillars[pillars.length - 1]) * 290; });
+  }
+
+  function nearestPillar(status, x) {
+    const gaps = pillarPositions(status).map(function (px) { return Math.abs(px - x); });
+    return gaps.indexOf(Math.min(...gaps)) + 1;
+  }
+
+  function canMovePls(status) {
+    return Boolean(status) && status.sequence_state === "IDLE" && !status.plan;
+  }
+
+  function renderPillarSelect(status) {
+    const select = el.plsPillarSelect;
+    const pillars = status.pillars_mm;
+    if (select.options.length !== pillars.length) {
+      select.replaceChildren(...pillars.map(function (mm, i) {
+        const toP9 = ((pillars[pillars.length - 1] - mm) / 1000).toFixed(2).replace(".", ",");
+        return new Option("Pfeiler P" + (i + 1) + (i + 1 < pillars.length ? " (" + toP9 + " m bis P9)" : " (am Schlitten)"), i + 1);
+      }));
+    }
+    select.disabled = !canMovePls(status);
+    if (document.activeElement !== select) { select.value = String(status.pls_pillar); }
+  }
+
+  async function setPlsPillar(pillar) {
+    if (pillar !== lastStatus.pls_pillar) {
+      // The cables have to be checked again at the new place.
+      el.headCablesCheck.checked = false;
+      el.cablesCheck.checked = false;
+      await runAction("POST", "/api/settings", { pls_pillar: pillar }, "Standort des PLS: Pfeiler P" + pillar + ".");
+    }
+    plsDragX = null;
+    el.plsPillarSelect.value = String(lastStatus.pls_pillar);
+    renderRailViz(lastStatus);
+  }
+
+  function dragPoint(event) {
+    const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(el.railVizSvg.getScreenCTM().inverse());
+    const xs = pillarPositions(lastStatus);
+    return Math.max(xs[0], Math.min(xs[xs.length - 1], point.x));
+  }
+
+  // The graphic is redrawn with every status, so the listeners sit on the svg itself.
+  el.railVizSvg.addEventListener("pointerdown", function (event) {
+    if (event.button !== 0 || !event.target.closest(".pls-movable") || !canMovePls(lastStatus)) { return; }
+    event.preventDefault();
+    el.railVizSvg.setPointerCapture(event.pointerId);
+    el.railVizSvg.classList.add("pls-dragging");
+    plsDragX = dragPoint(event);
+    renderRailViz(lastStatus);
+  });
+  el.railVizSvg.addEventListener("pointermove", function (event) {
+    if (!el.railVizSvg.classList.contains("pls-dragging")) { return; }
+    plsDragX = dragPoint(event);
+    renderRailViz(lastStatus);
+  });
+  el.railVizSvg.addEventListener("pointerup", function (event) {
+    if (!el.railVizSvg.classList.contains("pls-dragging")) { return; }
+    el.railVizSvg.classList.remove("pls-dragging");
+    const pillar = nearestPillar(lastStatus, dragPoint(event));
+    plsDragX = pillarPositions(lastStatus)[pillar - 1]; // stays there until the server answers
+    setPlsPillar(pillar);
+  });
+  el.railVizSvg.addEventListener("pointercancel", function () {
+    el.railVizSvg.classList.remove("pls-dragging");
+    plsDragX = null;
+    renderRailViz(lastStatus);
+  });
+  el.plsPillarSelect.addEventListener("change", function () { setPlsPillar(Number(el.plsPillarSelect.value)); });
 
   function renderRailViz(status) {
     if (!el.railVizSvg) {
@@ -990,7 +1059,7 @@
         "Live-Übersicht der Prüfstrecke (" + minMm.toFixed(0) + "–" + maxMm.toFixed(0) + " mm). " +
         "Links die Messpfeiler in kleinerem Maßstab, der Abstand von P9 zum Schlitten ist noch nicht eingemessen.";
     }
-    // As seen in the lab: PLS on pillar P1 far left, interferometer and zero point on the right.
+    // As seen in the lab: PLS on a pillar on the left, interferometer and zero point on the right.
     const x0 = 400;
     const x1 = 942;
     const span = x1 - x0;
@@ -1023,18 +1092,17 @@
     });
 
     // Pillars at their own scale, separated from the rail by a break mark
-    const lengthMm = PILLARS_MM[PILLARS_MM.length - 1];
-    const pillarX = PILLARS_MM.map(function (mm) { return 36 + (mm / lengthMm) * 290; });
+    const pillarX = pillarPositions(status);
+    const plsX = plsDragX === null ? pillarX[status.pls_pillar - 1] : plsDragX;
+    const dropPillar = plsDragX === null ? 0 : nearestPillar(status, plsDragX);
     svg += '<line x1="18" y1="72" x2="344" y2="72" stroke="var(--viz-rail)" stroke-width="2"/>';
     pillarX.forEach(function (px, i) {
-      svg += '<rect x="' + (px - 5).toFixed(1) + '" y="44" width="10" height="28" rx="1.5" fill="var(--viz-device)" stroke="var(--viz-axis)" stroke-width="1"/>';
+      svg += '<rect x="' + (px - 5).toFixed(1) + '" y="44" width="10" height="28" rx="1.5" fill="' + (i + 1 === dropPillar ? "var(--accent)" : "var(--viz-device)") + '" stroke="var(--viz-axis)" stroke-width="1"/>';
       svg += '<text x="' + px.toFixed(1) + '" y="86" text-anchor="middle" font-size="11" fill="var(--muted)">P' + (i + 1) + '</text>';
     });
-    svg += '<text x="' + ((pillarX[0] + pillarX[8]) / 2).toFixed(1) + '" y="15" text-anchor="middle" font-size="11" fill="var(--muted)">P1–P9: ' + (lengthMm / 1000).toFixed(2).replace(".", ",") + ' m</text>';
     svg += '<path d="M354 78l8-12M361 78l8-12" stroke="var(--viz-axis)" stroke-width="1.5"/>';
 
-    // PLS on P1 and its laser plane towards the target plate on the carriage
-    const plsX = pillarX[0];
+    // PLS and its laser plane towards the target plate on the carriage
     const plateX = carX - 13;
     const scanner = status.scanner || {};
     if (scanner.job && scanner.job.phase === "SCANNING") {
@@ -1043,9 +1111,11 @@
       svg += '<line x1="' + (plsX + 12) + '" y1="32" x2="' + plateX.toFixed(1) + '" y2="32" stroke="var(--viz-axis)" stroke-width="1" stroke-dasharray="3 6"/>';
     }
     const plsColor = scanner.connected ? "var(--accent)" : "var(--viz-axis)";
+    svg += '<g' + (canMovePls(status) ? ' class="pls-movable"><title>Ziehen, um den PLS auf einen anderen Messpfeiler zu setzen</title>' : '>');
+    svg += '<rect x="' + (plsX - 18) + '" y="2" width="36" height="46" fill="transparent"/>';
     svg += '<path d="M' + (plsX - 11) + ' 44V22h7v14h8V22h7v22z" fill="var(--viz-device)" stroke="' + plsColor + '" stroke-width="1.5" stroke-linejoin="round"/>';
     svg += '<circle cx="' + plsX + '" cy="29" r="3" fill="' + plsColor + '"/>';
-    svg += '<text x="' + plsX + '" y="15" text-anchor="middle" font-size="11" font-weight="700" fill="var(--text)">PLS</text>';
+    svg += '<text x="' + plsX + '" y="15" text-anchor="middle" font-size="11" font-weight="700" fill="var(--text)">PLS</text></g>';
 
     // Rail bar
     svg += '<rect x="' + x0 + '" y="54" width="' + span + '" height="8" rx="4" fill="var(--viz-rail)"/>';
@@ -1442,11 +1512,11 @@
     if (autoScan && !cablesConfirmed) {
       const connected = Boolean(lastStatus && lastStatus.scanner && lastStatus.scanner.connected);
       showFeedback(
-        connected ? "Vor dem Start bestätigen, dass die Kabel am Scankopf frei sind." : "Zuerst mit dem PLS verbinden.",
+        connected ? "Vor dem Start bestätigen, dass die Kabel am Scankopf frei sind." : "Zuerst oben links auf „PLS“ klicken und verbinden.",
         true
       );
       if (connected) { revealSection("pls", "pls-auto"); }
-      (connected ? el.cablesCheck : el.scannerConnectBtn).focus();
+      (connected ? el.cablesCheck : el.scannerStatusBadge).focus();
       return null;
     }
     // Each automatic run needs its own confirmation.
@@ -1560,15 +1630,6 @@
 
   el.cablesCheck.addEventListener("change", function () { showFeedback("", false); });
 
-  el.scannerConnectBtn.addEventListener("click", function () {
-    const connected = Boolean(lastStatus && lastStatus.scanner && lastStatus.scanner.connected);
-    runAction(
-      "POST",
-      connected ? "/api/scanner/disconnect" : "/api/scanner/connect",
-      {},
-      connected ? "PLS getrennt." : "PLS verbunden."
-    );
-  });
   el.pauseConnectBtn.addEventListener("click", function () {
     runAction("POST", "/api/scanner/connect", {}, "PLS verbunden.");
   });
@@ -1724,6 +1785,19 @@
   };
   let openConnection = null;
 
+  // The PLS dialog also connects and disconnects; the button says what it will do.
+  function plsAction() {
+    const scanner = lastStatus.scanner;
+    if (el.setScannerMode.value === "manual") { return "save"; }
+    return scanner.connected && scanner.mode === el.setScannerMode.value ? "disconnect" : "connect";
+  }
+
+  function updateConnectionButton() {
+    const labels = { save: "Speichern", connect: "Verbinden", disconnect: "Trennen" };
+    el.connectionSaveBtn.textContent = labels[openConnection === "pls" ? plsAction() : "save"];
+  }
+  el.setScannerMode.addEventListener("change", updateConnectionButton);
+
   function showConnectionError(text) {
     el.connectionError.textContent = text;
     el.connectionError.classList.toggle("hidden", !text);
@@ -1746,6 +1820,7 @@
       openConnection = device;
       showConnectionError("");
       el.connectionTitle.textContent = CONNECTIONS[device].title;
+      updateConnectionButton();
       // The server swaps the PLS alone; every other change reconnects all devices.
       el.connectionReconnectHint.classList.toggle("hidden", device === "pls");
       el.connectionModal.querySelectorAll("[data-device]").forEach(function (part) {
@@ -1766,15 +1841,22 @@
   });
   el.connectionSaveBtn.addEventListener("click", async function () {
     showConnectionError("");
+    const action = openConnection === "pls" ? plsAction() : "reconnect";
+    const done = {
+      save: "PLS-Modus gespeichert.",
+      connect: "PLS verbunden.",
+      disconnect: "PLS getrennt.",
+      reconnect: "Gespeichert, Geräte neu verbunden.",
+    };
     try {
-      const res = await apiRequest("POST", "/api/settings", CONNECTIONS[openConnection].values());
+      let res = await apiRequest("POST", "/api/settings", CONNECTIONS[openConnection].values());
+      if (action === "connect" || action === "disconnect") {
+        res = await apiRequest("POST", "/api/scanner/" + action, {});
+      }
       el.connectionModal.classList.add("hidden");
       renderStatus(res);
       pollHealth();
-      const plsText = res.scanner.mode === "manual" || res.scanner.connected
-        ? "PLS-Modus gespeichert."
-        : "PLS-Modus gespeichert. Jetzt auf „Verbinden“ klicken.";
-      showFeedback(openConnection === "pls" ? plsText : "Gespeichert, Geräte neu verbunden.", false);
+      showFeedback(done[action], false);
     } catch (err) {
       showConnectionError(err.message);
     }
