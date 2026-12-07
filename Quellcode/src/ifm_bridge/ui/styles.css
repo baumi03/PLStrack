@@ -287,9 +287,15 @@ body {
   padding: 0.2rem;
   border: 1px solid currentColor;
   border-radius: 10px;
+  font: inherit;
   font-size: 0.7rem;
   line-height: 1.25;
+  cursor: pointer;
 }
+
+.status-tile:hover,
+button.badge:hover { box-shadow: 0 0 0 1px currentColor; }
+button.badge { border: none; font-family: inherit; cursor: pointer; }
 
 .status-tile .ico { width: 1.35rem; height: 1.35rem; margin-bottom: 0.1rem; }
 .status-tile strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -704,6 +710,12 @@ body {
   box-shadow: 0 20px 45px rgba(0, 0, 0, 0.45);
 }
 
+.modal-narrow { max-width: 34rem; }
+.grid-wide { grid-column: 1 / -1; }
+.modal-card p { margin: 0 0 0.75rem; }
+.settings-grid p { margin: 0; }
+.connection-error { color: var(--danger); font-size: 0.82rem; font-weight: 600; }
+
 .section-head {
   display: flex;
   align-items: center;
@@ -748,6 +760,7 @@ body {
 .settings-grid input,
 .settings-grid select { width: 100%; }
 .com-row { display: flex; gap: 0.4rem; }
+.com-row .btn { flex: none; }
 
 .modal-footer {
   display: flex;
@@ -786,6 +799,8 @@ textarea:focus {
 input[type="checkbox"]:focus-visible,
 .btn:focus-visible,
 .tool:focus-visible,
+.status-tile:focus-visible,
+button.badge:focus-visible,
 .dock-tabs button:focus-visible,
 summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 

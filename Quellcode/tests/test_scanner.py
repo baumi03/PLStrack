@@ -350,8 +350,27 @@ def test_api_routes_and_scanner_mode(tmp_path: Path) -> None:
         assert post("/api/sequence/resume", {"cables_confirmed": "true"})[0] == 400
         assert post("/api/sequence/resume", {"cables_confirmed": True})[0] == 409
         assert post("/api/settings", {"scanner_mode": "zf"})[0] == 400
+
+        # A PLS change keeps the other devices connected and writes only its own key.
+        disk = {**config, "stage_mode": "phytron"}
+        config_path.write_text(json.dumps(disk), encoding="utf-8")
+        assert post("/api/scanner/connect")[0] == 200
+        previous = ctrl._scanner
+        assert post("/api/settings", {"scanner_mode": "mock"})[1]["scanner"]["connected"] is True
         assert post("/api/settings", {"scanner_mode": "manual"})[1]["scanner"]["mode"] == "manual"
+        assert server.controller is ctrl
+        assert previous is not None and previous.to_dict()["connected"] is False
+        assert json.loads(config_path.read_text(encoding="utf-8")) == {
+            **disk,
+            "scanner_mode": "manual",
+        }
         assert post("/api/scanner/connect")[0] == 409
+        assert post("/api/settings", {"scanner_mode": "mock"})[1]["scanner"]["mode"] == "mock"
+
+        # Other devices are reconnected with a new controller; the PLS mode is kept.
+        status = post("/api/settings", {"soft_limits_mm": [0.0, 4000.0]})[1]
+        assert server.controller is not ctrl
+        assert status["scanner"]["mode"] == "mock"
     finally:
         server.shutdown()
         server.server_close()

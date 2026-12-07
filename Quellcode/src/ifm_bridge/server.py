@@ -480,7 +480,7 @@ def _apply_settings(srv: BridgeHTTPServer, payload: Dict[str, Any]) -> Dict[str,
         raise ValidationError("scanner_mode must be 'manual' or 'mock'")
     limits = new_cfg.get("soft_limits_mm")
     if not isinstance(limits, list) or len(limits) != 2 or float(limits[0]) >= float(limits[1]):
-        raise ValidationError("soft_limits_mm must be [min_mm, max_mm] with min < max")
+        raise ValidationError("Soft-Limits: Min muss kleiner als Max sein")
     new_cfg["soft_limits_mm"] = [float(limits[0]), float(limits[1])]
     new_cfg["baudrate"] = int(new_cfg.get("baudrate", 28800))
     new_cfg["e1735a_laser_sense"] = int(new_cfg.get("e1735a_laser_sense", -1))
@@ -489,26 +489,31 @@ def _apply_settings(srv: BridgeHTTPServer, payload: Dict[str, Any]) -> Dict[str,
     new_cfg["sign_relative_to_tls"] = int(new_cfg.get("sign_relative_to_tls", 1))
     new_cfg["wut_port"] = int(new_cfg.get("wut_port", 80))
 
-    old_ctrl = srv.controller
-    active_project = str(status.get("active_project_id", "Standard"))
-    new_ctrl = build_controller_from_config(new_cfg)
-    old_ctrl.stop()
-    try:
-        new_ctrl.start()
-        if active_project != "Standard":
+    changed_keys = [key for key in _EDITABLE_SETTING_KEYS if key in payload]
+    if changed_keys == ["scanner_mode"]:
+        # Only the PLS changes: stage reference and interferometer zero stay valid.
+        if new_cfg["scanner_mode"] != status["scanner"]["mode"]:
+            srv.controller.replace_scanner(_build_scanner(new_cfg))
+    else:
+        old_ctrl = srv.controller
+        active_project = str(status.get("active_project_id", "Standard"))
+        new_ctrl = build_controller_from_config(new_cfg)
+        old_ctrl.stop()
+        try:
+            new_ctrl.start()
+            if active_project != "Standard":
+                try:
+                    new_ctrl.select_project(active_project)
+                except Exception:
+                    pass
+        except Exception as exc:
+            # Roll back to previous working controller if new hardware cannot connect
             try:
-                new_ctrl.select_project(active_project)
+                old_ctrl.start()
             except Exception:
                 pass
-    except Exception as exc:
-        # Roll back to previous working controller if new hardware cannot connect
-        try:
-            old_ctrl.start()
-        except Exception:
-            pass
-        raise HardwareIOError(f"Neuverbindung fehlgeschlagen: {exc}") from exc
-
-    srv.controller = new_ctrl
+            raise HardwareIOError(f"Neuverbindung fehlgeschlagen: {exc}") from exc
+        srv.controller = new_ctrl
     srv.config = new_cfg
     srv.mock_mode = (
         new_cfg.get("interferometer_mode") == "mock" and new_cfg.get("stage_mode") == "mock"
@@ -517,7 +522,8 @@ def _apply_settings(srv: BridgeHTTPServer, payload: Dict[str, Any]) -> Dict[str,
     if srv.config_path is not None:
         try:
             disk_cfg = json.loads(srv.config_path.read_text(encoding="utf-8-sig"))
-            for key in _EDITABLE_SETTING_KEYS:
+            # Only what was edited: --mock overrides of other devices must not reach the file.
+            for key in changed_keys:
                 disk_cfg[key] = new_cfg[key]
             srv.config_path.write_text(
                 json.dumps(disk_cfg, indent=2, ensure_ascii=False),
@@ -527,13 +533,14 @@ def _apply_settings(srv: BridgeHTTPServer, payload: Dict[str, Any]) -> Dict[str,
             _LOGGER.warning("Could not persist settings to %s: %s", srv.config_path, exc)
 
     _LOGGER.info(
-        "Applied settings (ifm=%s, stage=%s, env=%s, port=%s)",
+        "Applied settings (ifm=%s, stage=%s, env=%s, pls=%s, port=%s)",
         new_cfg.get("interferometer_mode"),
         new_cfg.get("stage_mode"),
         new_cfg.get("env_mode"),
+        new_cfg.get("scanner_mode"),
         new_cfg.get("serial_port"),
     )
-    return new_ctrl.get_status()
+    return srv.controller.get_status()
 
 
 def create_server(
@@ -562,6 +569,16 @@ def create_server(
         mock_mode=mock_mode,
         config_path=config_path,
     )
+
+
+def _build_scanner(config: Dict[str, Any]) -> Optional[ScanRunner]:
+    """Return the PLS runner for the configured mode; None means manual operation."""
+    scanner_mode = str(config.get("scanner_mode", "manual")).lower()
+    if scanner_mode == "mock":
+        return ScanRunner(MockScannerBackend(), mode="mock")
+    if scanner_mode != "manual":
+        raise ValueError(f"Unsupported scanner_mode: {scanner_mode!r}")
+    return None
 
 
 def build_controller_from_config(config: Dict[str, Any]) -> BridgeController:
@@ -639,14 +656,9 @@ def build_controller_from_config(config: Dict[str, Any]) -> BridgeController:
     else:
         raise ValueError(f"Unsupported env_mode: {env_mode!r}")
 
-    scanner_mode = str(config.get("scanner_mode", "manual")).lower()
-    scanner: Optional[ScanRunner] = None
-    if scanner_mode == "mock":
-        scanner = ScanRunner(MockScannerBackend(), mode="mock")
-    elif scanner_mode != "manual":
-        raise ValueError(f"Unsupported scanner_mode: {scanner_mode!r}")
-
-    return BridgeController(config=config, ifm=ifm, env=env, stage=stage, scanner=scanner)
+    return BridgeController(
+        config=config, ifm=ifm, env=env, stage=stage, scanner=_build_scanner(config)
+    )
 
 
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:

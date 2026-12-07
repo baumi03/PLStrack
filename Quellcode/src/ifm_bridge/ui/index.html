@@ -29,15 +29,15 @@
     <nav id="command-strip" class="strip" aria-label="Befehlsleiste">
     <div class="strip-group">
       <div class="strip-body" aria-label="Gerätestatus">
-        <div id="ifm-status-badge" class="status-tile badge-warn" title="Interferometer-Status">
+        <button id="ifm-status-badge" type="button" data-connection="ifm" class="status-tile badge-warn" title="Interferometer-Status">
           <svg class="ico"><use href="#i-laser"/></svg><span>Interferometer</span><strong id="ifm-status-text">Verbinde…</strong>
-        </div>
-        <div id="stage-status-badge" class="status-tile badge-warn" title="Motorschlitten-Status">
+        </button>
+        <button id="stage-status-badge" type="button" data-connection="stage" class="status-tile badge-warn" title="Motorschlitten-Status">
           <svg class="ico"><use href="#i-stage"/></svg><span>Schlitten</span><strong id="stage-status-text">Verbinde…</strong>
-        </div>
-        <div id="scanner-status-badge" class="status-tile badge-neutral" title="PLS-Status">
+        </button>
+        <button id="scanner-status-badge" type="button" data-connection="pls" class="status-tile badge-neutral" title="PLS-Status">
           <svg class="ico"><use href="#i-scan"/></svg><span>PLS</span><strong id="scanner-status-text">Manuell</strong>
-        </div>
+        </button>
         <button id="scanner-connect-btn" type="button" class="tool tool-connect" title="PLS verbinden"><svg class="ico"><use href="#i-plug"/></svg><span id="scanner-connect-text">Verbinden</span></button>
       </div>
       <div class="strip-caption">Verbindung</div>
@@ -96,7 +96,7 @@
           <label>T [°C]<input id="env-temp-input" type="number" step="0.1" min="0" max="40"></label>
           <label>p [hPa]<input id="env-press-input" type="number" step="0.1" min="700" max="1100"></label>
           <label>RH [%]<input id="env-rh-input" type="number" step="0.5" min="0" max="100"></label>
-          <span id="env-source-tag" class="badge badge-neutral">–</span>
+          <button id="env-source-tag" type="button" data-connection="env" class="badge badge-neutral" title="Klima-Quelle einstellen">–</button>
         </div>
       </div>
       <div class="strip-caption">Umgebung</div>
@@ -113,7 +113,7 @@
       <button data-panel="pls" type="button" class="tool tool-view" title="PLS-Einstellungen ein-/ausblenden" aria-label="PLS-Einstellungen ein-/ausblenden"><svg class="ico"><use href="#i-scan"/></svg><span>PLS</span></button>
       <button data-panel="data" type="button" class="tool tool-view" title="Daten und Meldungen ein-/ausblenden" aria-label="Daten und Meldungen ein-/ausblenden"><svg class="ico"><use href="#i-table"/></svg><span>Daten</span></button>
       <button id="layout-reset-btn" type="button" class="tool tool-view" title="Ansicht zurücksetzen" aria-label="Ansicht zurücksetzen"><svg class="ico"><use href="#i-reset"/></svg><span>Ansicht</span></button>
-      <button id="settings-open-btn" type="button" class="tool tool-view" title="Einstellungen (Hardware, Design, Skalierung, Ton)" aria-label="Einstellungen (Hardware, Design, Skalierung, Ton)"><svg class="ico"><use href="#i-sliders"/></svg><span>Optionen</span></button>
+      <button id="settings-open-btn" type="button" class="tool tool-view" title="Optionen (Design, Skalierung, Ton)" aria-label="Optionen (Design, Skalierung, Ton)"><svg class="ico"><use href="#i-sliders"/></svg><span>Optionen</span></button>
     </div>
   </header>
 
@@ -233,7 +233,7 @@
             </fieldset>
 
             <div id="manual-scan-box" class="scan-box">
-              <label for="scan-id-input">TLS-Scan-ID</label>
+              <label for="scan-id-input">PLS-Scan-ID</label>
               <input id="scan-id-input" type="text" placeholder="z. B. SCAN_001">
               <button id="confirm-scan-btn" type="button" class="btn btn-primary">Scan bestätigen</button>
             </div>
@@ -386,7 +386,7 @@
   <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
     <div class="modal-card">
       <div class="section-head">
-        <h2 id="settings-modal-title">Einstellungen</h2>
+        <h2 id="settings-modal-title">Optionen</h2>
         <button id="settings-close-btn" type="button" class="btn btn-secondary btn-sm">Schließen</button>
       </div>
 
@@ -419,64 +419,27 @@
           <input id="sound-volume-slider" class="range-slider" type="range" min="0" max="100" step="5" value="60">
         </div>
       </div>
+    </div>
+  </div>
 
-      <hr class="panel-divider">
+  <!-- Verbindungseinstellungen: ein Dialog, sichtbar ist nur der Teil des angeklickten Geräts -->
+  <div id="connection-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="connection-title">
+    <div class="modal-card modal-narrow">
+      <div class="section-head">
+        <h2 id="connection-title">Verbindung</h2>
+      </div>
 
-      <div class="settings-grid">
-        <div>
-          <label for="set-ifm-mode">Interferometer-Modus</label>
+      <div class="settings-grid" data-device="ifm">
+        <div class="grid-wide">
+          <label for="set-ifm-mode">Modus</label>
           <select id="set-ifm-mode">
-            <option value="e1735a">Agilent E1735A (Echtbetrieb)</option>
+            <option value="e1735a">Agilent E1735A über USB (Echtbetrieb)</option>
             <option value="mock">Mock (Simulation)</option>
           </select>
         </div>
         <div>
-          <label for="set-stage-mode">Motor-Modus</label>
-          <select id="set-stage-mode">
-            <option value="phytron">Phytron RS-232 (Echtbetrieb)</option>
-            <option value="mock">Mock (Simulation)</option>
-          </select>
-        </div>
-        <div>
-          <label for="set-env-mode">Klima-Quelle</label>
-          <select id="set-env-mode">
-            <option value="wut">W&amp;T Webthermograph (Auto alle 5 s)</option>
-            <option value="static">Manuell / Statisch</option>
-            <option value="mock">Mock (Simulation)</option>
-          </select>
-        </div>
-        <div>
-          <label for="set-scanner-mode">PLS-Modus</label>
-          <select id="set-scanner-mode">
-            <option value="manual">Manuell (Scan bestätigen)</option>
-            <option value="mock">Mock (Simulation)</option>
-          </select>
-        </div>
-        <div>
-          <label for="set-serial-port">Motor COM-Port</label>
-          <div class="com-row">
-            <select id="set-serial-port"></select>
-            <button id="set-scan-ports-btn" type="button" class="btn btn-secondary btn-sm">Scannen</button>
-          </div>
-        </div>
-        <div>
-          <label for="set-baudrate">Baudrate [bps]</label>
-          <input id="set-baudrate" type="number" step="100" value="28800">
-        </div>
-        <div>
-          <label for="set-wut-host">W&amp;T Host (IP)</label>
-          <input id="set-wut-host" type="text" value="169.254.10.11">
-        </div>
-        <div>
-          <label for="set-laser-sense">Laser-Vorzeichen (OP_LASERSENSE)</label>
+          <label for="set-laser-sense">Laser-Vorzeichen</label>
           <select id="set-laser-sense">
-            <option value="-1">-1 (Standard LK5)</option>
-            <option value="1">+1</option>
-          </select>
-        </div>
-        <div>
-          <label for="set-step-sign">Motor-Vorzeichen (phytron_step_sign)</label>
-          <select id="set-step-sign">
             <option value="-1">-1 (Standard LK5)</option>
             <option value="1">+1</option>
           </select>
@@ -484,6 +447,35 @@
         <div>
           <label for="set-beam-scale">Strahlstärke-Skalierung</label>
           <input id="set-beam-scale" type="number" step="1" min="0.1" value="1.0">
+        </div>
+        <p class="hint-inline grid-wide">Das Interferometer wird über USB erkannt und braucht keinen COM-Port.</p>
+      </div>
+
+      <div class="settings-grid" data-device="stage">
+        <div class="grid-wide">
+          <label for="set-stage-mode">Modus</label>
+          <select id="set-stage-mode">
+            <option value="phytron">Phytron RS-232 (Echtbetrieb)</option>
+            <option value="mock">Mock (Simulation)</option>
+          </select>
+        </div>
+        <div class="grid-wide">
+          <label for="set-serial-port">COM-Port</label>
+          <div class="com-row">
+            <select id="set-serial-port"></select>
+            <button id="set-scan-ports-btn" type="button" class="btn btn-secondary btn-sm">Ports suchen</button>
+          </div>
+        </div>
+        <div>
+          <label for="set-baudrate">Baudrate [bps]</label>
+          <input id="set-baudrate" type="number" step="100" value="28800">
+        </div>
+        <div>
+          <label for="set-step-sign">Motor-Vorzeichen</label>
+          <select id="set-step-sign">
+            <option value="-1">-1 (Standard LK5)</option>
+            <option value="1">+1</option>
+          </select>
         </div>
         <div>
           <label for="set-soft-min">Soft-Limit Min [mm]</label>
@@ -495,11 +487,39 @@
         </div>
       </div>
 
+      <div class="settings-grid" data-device="pls">
+        <div class="grid-wide">
+          <label for="set-scanner-mode">Modus</label>
+          <select id="set-scanner-mode">
+            <option value="manual">Manuell (Scan am Gerät auslösen und bestätigen)</option>
+            <option value="mock">Mock (Simulation)</option>
+          </select>
+        </div>
+        <p class="hint-inline grid-wide">Im Mock-Modus lassen sich Ausrichtung, automatische Scans und Zeitplan ohne Gerät testen. IP-Adresse und Port folgen hier, sobald die Z+F-Ansteuerung angebunden ist.</p>
+      </div>
+
+      <div class="settings-grid" data-device="env">
+        <div class="grid-wide">
+          <label for="set-env-mode">Klima-Quelle</label>
+          <select id="set-env-mode">
+            <option value="wut">W&amp;T Webthermograph (Auto alle 5 s)</option>
+            <option value="static">Manuell / Statisch</option>
+            <option value="mock">Mock (Simulation)</option>
+          </select>
+        </div>
+        <div class="grid-wide">
+          <label for="set-wut-host">W&amp;T Host (IP)</label>
+          <input id="set-wut-host" type="text" value="169.254.10.11">
+        </div>
+      </div>
+
+      <p id="connection-reconnect-hint" class="hint-inline">Speichern verbindet alle Geräte neu. Danach den Schlitten neu referenzieren und das Interferometer nullen.</p>
+      <p id="connection-error" class="connection-error hidden" role="alert"></p>
       <div class="modal-footer">
-        <span id="settings-path-hint" class="hint-inline">Speichert direkt in config.json</span>
+        <span></span>
         <div class="btn-row-compact">
-          <button id="settings-cancel-btn" type="button" class="btn btn-secondary">Abbrechen</button>
-          <button id="settings-save-btn" type="button" class="btn btn-primary">Speichern &amp; neu verbinden</button>
+          <button id="connection-cancel-btn" type="button" class="btn btn-secondary">Abbrechen</button>
+          <button id="connection-save-btn" type="button" class="btn btn-primary" data-idle-only="1">Speichern</button>
         </div>
       </div>
     </div>

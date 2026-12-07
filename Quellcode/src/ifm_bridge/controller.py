@@ -498,8 +498,9 @@ class BridgeController:
 
     def _stop_scanner(self) -> None:
         """Request a scan stop without waiting; always called after the stage STOP."""
-        if self._scanner is not None:
-            self._scanner.request_stop()
+        scanner = self._scanner
+        if scanner is not None:
+            scanner.request_stop()
 
     def _restart_step_locked(self) -> None:
         """Repeat the current step from SETTLING (under ``_state_lock``)."""
@@ -778,8 +779,9 @@ class BridgeController:
         scan_request: Optional[tuple] = None
 
         # Scanner locks are taken before _state_lock is held (see lock order).
-        job = self._scanner.snapshot() if self._scanner is not None else ScanJob()
-        job_overdue = self._scanner is not None and self._scanner.overdue(job)
+        scanner = self._scanner
+        job = scanner.snapshot() if scanner is not None else ScanJob()
+        job_overdue = scanner is not None and scanner.overdue(job)
 
         with self._state_lock:
             state = self._sequence_state
@@ -859,7 +861,7 @@ class BridgeController:
                 if not self._scan_requested and self._run_storage is not None:
                     self._scan_requested = True
                     # Simulated scans must be recognizable in sequence.csv as well.
-                    prefix = "SIM_" if self._scanner and self._scanner.mode == "mock" else ""
+                    prefix = "SIM_" if scanner is not None and scanner.mode == "mock" else ""
                     self._current_scan_id = (
                         f"{prefix}{self._run_storage.run_id}_s{self._current_step_idx:03d}"
                         f"_a{self._scan_attempt}"
@@ -1062,7 +1064,8 @@ class BridgeController:
 
     def get_status(self) -> Dict[str, Any]:
         """Return thread-safe snapshot of controller, telemetry, and recent step records."""
-        scanner = self._scanner.to_dict() if self._scanner is not None else {"mode": "manual"}
+        runner = self._scanner
+        scanner = runner.to_dict() if runner is not None else {"mode": "manual"}
         with self._state_lock:
             scanner["automatic_run"] = self._scan_settings is not None
             return {
@@ -1416,14 +1419,16 @@ class BridgeController:
 
         scanner_metadata: Optional[Dict[str, Any]] = None
         if settings is not None:
-            assert self._scanner is not None
+            scanner = self._scanner
+            if scanner is None:
+                raise StateConflictError("PLS ist auf 'Manuell' eingestellt")
             try:
-                self._scanner.require_ready(settings)
+                scanner.require_ready(settings)
             except ScannerError as exc:
                 raise StateConflictError(str(exc)) from exc
             scanner_metadata = {
-                "mode": self._scanner.mode,
-                "device": self._scanner.to_dict()["info"],
+                "mode": scanner.mode,
+                "device": scanner.to_dict()["info"],
                 "settings": asdict(settings),
                 "repetitions": scan_repetitions,
                 "cables_confirmed_utc": plan.cables_confirmed_utc if plan else utc_now_iso(),
@@ -1517,9 +1522,11 @@ class BridgeController:
         _, settings = self._validate_run_request(
             **{k: v for k, v in request.items() if k not in ("target_id", "calibration_ref_id")}
         )
-        assert self._scanner is not None
+        scanner = self._scanner
+        if scanner is None:
+            raise StateConflictError("PLS ist auf 'Manuell' eingestellt")
         try:
-            self._scanner.require_ready(settings)
+            scanner.require_ready(settings)
         except ScannerError as exc:
             raise StateConflictError(str(exc)) from exc
 
@@ -1536,6 +1543,8 @@ class BridgeController:
                 raise StateConflictError("Zuerst den laufenden Zeitplan beenden")
             if self._sequence_state != SequenceState.IDLE or self._fault_state != FaultState.NONE:
                 raise StateConflictError("Planen ist nur im Zustand „Bereit“ möglich")
+            if self._scanner is not scanner:
+                raise StateConflictError("PLS-Modus wurde gerade geändert")
             self._plan = plan
             self._plan_message = ""
         _LOGGER.info("Time plan set: %d run(s), interval %.0f s", plan.total, interval_s)
@@ -1661,11 +1670,23 @@ class BridgeController:
         """Disconnect the scanner in IDLE or while the run is paused."""
         return self._scanner_command("disconnect")
 
+    def replace_scanner(self, scanner: Optional[ScanRunner]) -> None:
+        """Swap the PLS in IDLE without touching stage and interferometer."""
+        with self._state_lock:
+            if self._sequence_state != SequenceState.IDLE or self._plan is not None:
+                raise StateConflictError("PLS-Modus nur ohne Messreihe und Zeitplan änderbar")
+            previous, self._scanner = self._scanner, scanner
+            # Rejects a run or head rotation that was authorized with the previous PLS.
+            self._motion_generation += 1
+        if previous is not None:
+            previous.shutdown()
+
     def control_scanner_head(
         self, action: str, angle_deg: Any = None, cables_confirmed: bool = False
     ) -> Dict[str, Any]:
         """Align the scan head by hand: initialize, move, hold or release."""
-        if self._scanner is None:
+        scanner = self._scanner
+        if scanner is None:
             raise StateConflictError("PLS ist auf 'Manuell' eingestellt")
         angle = self._validate_finite_float(angle_deg, "angle_deg") if action == "move" else None
         if action in ("initialize", "move") and cables_confirmed is not True:
@@ -1678,7 +1699,7 @@ class BridgeController:
                 raise StateConflictError("Ausrichten ist nur ohne laufende Messreihe möglich")
             generation = self._motion_generation
         try:
-            self._scanner.start_head_action(
+            scanner.start_head_action(
                 action, angle, lambda: self._motion_permitted(generation)
             )
         except ValueError as exc:
@@ -1689,19 +1710,21 @@ class BridgeController:
 
     def stop_scanner_head(self) -> Dict[str, Any]:
         """Stop a manual head rotation. Scans of a run are ended with the run instead."""
-        if self._scanner is not None:
-            self._scanner.request_head_stop()
+        scanner = self._scanner
+        if scanner is not None:
+            scanner.request_head_stop()
         return self.get_status()
 
     def _scanner_command(self, name: str) -> Dict[str, Any]:
-        if self._scanner is None:
+        scanner = self._scanner
+        if scanner is None:
             raise StateConflictError("PLS ist auf 'Manuell' eingestellt")
         with self._state_lock:
             state = self._sequence_state
             if state in ACTIVE_SEQUENCE_STATES and state != SequenceState.PAUSED:
                 raise StateConflictError("Während einer laufenden Messreihe nicht möglich")
         try:
-            getattr(self._scanner, name)()
+            getattr(scanner, name)()
         except ScannerError as exc:
             raise HardwareIOError(str(exc)) from exc
         return self.get_status()

@@ -105,8 +105,12 @@
     settingsOpenBtn: document.getElementById("settings-open-btn"),
     settingsModal: document.getElementById("settings-modal"),
     settingsCloseBtn: document.getElementById("settings-close-btn"),
-    settingsCancelBtn: document.getElementById("settings-cancel-btn"),
-    settingsSaveBtn: document.getElementById("settings-save-btn"),
+    connectionModal: document.getElementById("connection-modal"),
+    connectionTitle: document.getElementById("connection-title"),
+    connectionReconnectHint: document.getElementById("connection-reconnect-hint"),
+    connectionError: document.getElementById("connection-error"),
+    connectionCancelBtn: document.getElementById("connection-cancel-btn"),
+    connectionSaveBtn: document.getElementById("connection-save-btn"),
     setScanPortsBtn: document.getElementById("set-scan-ports-btn"),
     setIfmMode: document.getElementById("set-ifm-mode"),
     setStageMode: document.getElementById("set-stage-mode"),
@@ -119,7 +123,6 @@
     setBeamScale: document.getElementById("set-beam-scale"),
     setSoftMin: document.getElementById("set-soft-min"),
     setSoftMax: document.getElementById("set-soft-max"),
-    settingsPathHint: document.getElementById("settings-path-hint"),
 
     scannerStatusBadge: document.getElementById("scanner-status-badge"),
     scannerStatusText: document.getElementById("scanner-status-text"),
@@ -230,7 +233,7 @@
     textEl.textContent = text;
     badgeEl.className = "status-tile badge-" + level;
     if (title !== undefined) {
-      badgeEl.title = title;
+      badgeEl.title = title + "\nAnklicken: Verbindung einstellen";
     }
   }
 
@@ -366,7 +369,7 @@
     el.scannerManualHint.classList.toggle("hidden", !isManual);
     el.scannerConnectBtn.classList.toggle("hidden", isManual);
     el.autoScanLabel.title = isManual
-      ? "Zuerst in den Einstellungen den PLS-Modus wählen"
+      ? "Zuerst oben links auf „PLS“ klicken und den Modus wählen"
       : "LK5Control startet jeden Scan selbst";
     el.manualScanRadio.disabled = !isIdle;
     el.autoScanCheck.disabled = !isIdle || isManual;
@@ -392,7 +395,7 @@
     el.manualScanHint.classList.toggle("hidden", !autoSelected);
     el.autoScanHint.classList.toggle("hidden", autoSelected);
     el.autoScanHint.textContent = isManual
-      ? "Der PLS-Modus steht auf „Manuell“. Er lässt sich in den Einstellungen ändern."
+      ? "Der PLS-Modus steht auf „Manuell“. Zum Ändern oben links auf „PLS“ klicken."
       : "Zum Nutzen oben in der Leiste „Automatik“ wählen.";
     el.autoScanProgress.classList.toggle("hidden", !scanner.automatic_run);
     el.autoScanProgressText.textContent = scanner.busy || isPaused
@@ -918,51 +921,34 @@
     }
   }
 
-  async function loadSettingsIntoModal() {
-    try {
-      const data = await apiRequest("GET", "/api/settings");
-      const s = data.settings || {};
-      const ports = data.ports || [];
-
-      if (el.setIfmMode && s.interferometer_mode) { el.setIfmMode.value = s.interferometer_mode; }
-      if (el.setStageMode && s.stage_mode) { el.setStageMode.value = s.stage_mode; }
-      if (el.setEnvMode && s.env_mode) { el.setEnvMode.value = s.env_mode; }
-      el.setScannerMode.value = s.scanner_mode || "manual";
-      if (el.setBaudrate && s.baudrate) { el.setBaudrate.value = s.baudrate; }
-      if (el.setWutHost && s.wut_host) { el.setWutHost.value = s.wut_host; }
-      if (el.setLaserSense && s.e1735a_laser_sense !== undefined) { el.setLaserSense.value = String(s.e1735a_laser_sense); }
-      if (el.setStepSign && s.phytron_step_sign !== undefined) { el.setStepSign.value = String(s.phytron_step_sign); }
-      if (el.setBeamScale && s.e1735a_beam_strength_scale !== undefined) { el.setBeamScale.value = s.e1735a_beam_strength_scale; }
-      if (Array.isArray(s.soft_limits_mm) && s.soft_limits_mm.length === 2) {
-        if (el.setSoftMin) { el.setSoftMin.value = s.soft_limits_mm[0]; }
-        if (el.setSoftMax) { el.setSoftMax.value = s.soft_limits_mm[1]; }
-      }
-      if (el.settingsPathHint && data.config_path) {
-        el.settingsPathHint.textContent = "Speichert in: " + data.config_path;
-      }
-
-      if (el.setSerialPort) {
-        const currentPort = String(s.serial_port || "COM1");
-        el.setSerialPort.innerHTML = "";
-        const seen = {};
-        ports.forEach(function (p) {
-          seen[p.device] = true;
-          const opt = document.createElement("option");
-          opt.value = p.device;
-          opt.textContent = p.device + " — " + p.description;
-          el.setSerialPort.appendChild(opt);
-        });
-        if (!seen[currentPort]) {
-          const opt = document.createElement("option");
-          opt.value = currentPort;
-          opt.textContent = currentPort + " (konfiguriert, nicht erkannt)";
-          el.setSerialPort.appendChild(opt);
-        }
-        el.setSerialPort.value = currentPort;
-      }
-    } catch (err) {
-      showFeedback("Einstellungen konnten nicht geladen werden: " + err.message, true);
+  function fillPorts(ports, selected) {
+    const listed = ports.map(function (p) { return [p.device, p.device + " — " + p.description]; });
+    if (!ports.some(function (p) { return p.device === selected; })) {
+      listed.push([selected, selected + " (konfiguriert, nicht erkannt)"]);
     }
+    el.setSerialPort.replaceChildren(...listed.map(function (item) { return new Option(item[1], item[0]); }));
+    el.setSerialPort.value = selected;
+  }
+
+  async function loadConnectionSettings() {
+    const data = await apiRequest("GET", "/api/settings");
+    const s = data.settings || {};
+    [
+      [el.setIfmMode, s.interferometer_mode],
+      [el.setStageMode, s.stage_mode],
+      [el.setEnvMode, s.env_mode],
+      [el.setScannerMode, s.scanner_mode || "manual"],
+      [el.setBaudrate, s.baudrate],
+      [el.setWutHost, s.wut_host],
+      [el.setLaserSense, s.e1735a_laser_sense],
+      [el.setStepSign, s.phytron_step_sign],
+      [el.setBeamScale, s.e1735a_beam_strength_scale],
+      [el.setSoftMin, (s.soft_limits_mm || [])[0]],
+      [el.setSoftMax, (s.soft_limits_mm || [])[1]],
+    ].forEach(function (pair) {
+      if (pair[1] !== undefined && pair[1] !== null) { pair[0].value = String(pair[1]); }
+    });
+    fillPorts(data.ports || [], String(s.serial_port || "COM1"));
   }
 
   let lastProjectsKey = "";
@@ -1670,48 +1656,99 @@
     });
   }
 
-  if (el.settingsOpenBtn && el.settingsModal) {
-    el.settingsOpenBtn.addEventListener("click", function () {
-      el.settingsModal.classList.remove("hidden");
-      loadSettingsIntoModal();
-    });
+  el.settingsOpenBtn.addEventListener("click", function () { el.settingsModal.classList.remove("hidden"); });
+  el.settingsCloseBtn.addEventListener("click", function () { el.settingsModal.classList.add("hidden"); });
+
+  // --- Connection settings: each device tile opens its own part and saves only its own values ---
+  const CONNECTIONS = {
+    ifm: {
+      title: "Interferometer: Verbindung",
+      values: function () {
+        return {
+          interferometer_mode: el.setIfmMode.value,
+          e1735a_laser_sense: Number(el.setLaserSense.value),
+          e1735a_beam_strength_scale: Number(el.setBeamScale.value),
+        };
+      },
+    },
+    stage: {
+      title: "Motorschlitten: Verbindung",
+      values: function () {
+        return {
+          stage_mode: el.setStageMode.value,
+          serial_port: el.setSerialPort.value,
+          baudrate: Number(el.setBaudrate.value),
+          phytron_step_sign: Number(el.setStepSign.value),
+          soft_limits_mm: [Number(el.setSoftMin.value), Number(el.setSoftMax.value)],
+        };
+      },
+    },
+    pls: {
+      title: "PLS: Verbindung",
+      values: function () { return { scanner_mode: el.setScannerMode.value }; },
+    },
+    env: {
+      title: "Umgebung: Klima-Quelle",
+      values: function () { return { env_mode: el.setEnvMode.value, wut_host: el.setWutHost.value.trim() }; },
+    },
+  };
+  let openConnection = null;
+
+  function showConnectionError(text) {
+    el.connectionError.textContent = text;
+    el.connectionError.classList.toggle("hidden", !text);
   }
-  [el.settingsCloseBtn, el.settingsCancelBtn].forEach(function (btn) {
-    if (btn && el.settingsModal) {
-      btn.addEventListener("click", function () {
-        el.settingsModal.classList.add("hidden");
+
+  document.querySelectorAll("[data-connection]").forEach(function (button) {
+    button.addEventListener("click", async function () {
+      const device = button.dataset.connection;
+      // Nothing can be saved during a run, and the dialog would cover STOP.
+      if (lastStatus && lastStatus.sequence_state !== "IDLE") {
+        showFeedback("Verbindungen lassen sich nur im Zustand „Bereit“ ändern.", true);
+        return;
+      }
+      try {
+        await loadConnectionSettings();
+      } catch (err) {
+        showFeedback("Einstellungen konnten nicht geladen werden: " + err.message, true);
+        return;
+      }
+      openConnection = device;
+      showConnectionError("");
+      el.connectionTitle.textContent = CONNECTIONS[device].title;
+      // The server swaps the PLS alone; every other change reconnects all devices.
+      el.connectionReconnectHint.classList.toggle("hidden", device === "pls");
+      el.connectionModal.querySelectorAll("[data-device]").forEach(function (part) {
+        part.classList.toggle("hidden", part.dataset.device !== device);
       });
+      el.connectionModal.classList.remove("hidden");
+      el.connectionModal.querySelector("[data-device='" + device + "'] select").focus();
+    });
+  });
+  el.connectionCancelBtn.addEventListener("click", function () { el.connectionModal.classList.add("hidden"); });
+  el.setScanPortsBtn.addEventListener("click", async function () {
+    try {
+      const data = await apiRequest("GET", "/api/settings");
+      fillPorts(data.ports || [], el.setSerialPort.value);
+    } catch (err) {
+      showConnectionError(err.message);
     }
   });
-  if (el.setScanPortsBtn) {
-    el.setScanPortsBtn.addEventListener("click", loadSettingsIntoModal);
-  }
-  if (el.settingsSaveBtn) {
-    el.settingsSaveBtn.addEventListener("click", async function () {
-      const payload = {
-        interferometer_mode: el.setIfmMode.value,
-        stage_mode: el.setStageMode.value,
-        env_mode: el.setEnvMode.value,
-        scanner_mode: el.setScannerMode.value,
-        serial_port: el.setSerialPort.value,
-        baudrate: Number(el.setBaudrate.value),
-        wut_host: el.setWutHost.value.trim(),
-        e1735a_laser_sense: Number(el.setLaserSense.value),
-        phytron_step_sign: Number(el.setStepSign.value),
-        e1735a_beam_strength_scale: Number(el.setBeamScale.value),
-        soft_limits_mm: [Number(el.setSoftMin.value), Number(el.setSoftMax.value)],
-      };
-      try {
-        const res = await apiRequest("POST", "/api/settings", payload);
-        renderStatus(res);
-        pollHealth();
-        el.settingsModal.classList.add("hidden");
-        showFeedback("Einstellungen gespeichert und Hardware neu verbunden.", false);
-      } catch (err) {
-        showFeedback(err.message, true);
-      }
-    });
-  }
+  el.connectionSaveBtn.addEventListener("click", async function () {
+    showConnectionError("");
+    try {
+      const res = await apiRequest("POST", "/api/settings", CONNECTIONS[openConnection].values());
+      el.connectionModal.classList.add("hidden");
+      renderStatus(res);
+      pollHealth();
+      const plsText = res.scanner.mode === "manual" || res.scanner.connected
+        ? "PLS-Modus gespeichert."
+        : "PLS-Modus gespeichert. Jetzt auf „Verbinden“ klicken.";
+      showFeedback(openConnection === "pls" ? plsText : "Gespeichert, Geräte neu verbunden.", false);
+    } catch (err) {
+      showConnectionError(err.message);
+    }
+  });
 
   // --- Workspace layout: panels, splitters, sections and tabs (stored per computer) ---
   const LAYOUT_KEY = "lk5_layout";
