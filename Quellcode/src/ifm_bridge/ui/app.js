@@ -40,14 +40,10 @@
     beamValid: document.getElementById("beam-valid"),
     beamBar: document.getElementById("beam-bar"),
     envSourceTag: document.getElementById("env-source-tag"),
-    envTemp: document.getElementById("env-temp"),
-    envPress: document.getElementById("env-press"),
-    envRh: document.getElementById("env-rh"),
-    envNair: document.getElementById("env-nair"),
+    envFields: document.getElementById("env-fields"),
     envTempInput: document.getElementById("env-temp-input"),
     envPressInput: document.getElementById("env-press-input"),
     envRhInput: document.getElementById("env-rh-input"),
-    envApplyBtn: document.getElementById("env-apply-btn"),
 
     zeroBtn: document.getElementById("zero-btn"),
     homeBtn: document.getElementById("home-btn"),
@@ -99,6 +95,8 @@
     railVizSvg: document.getElementById("rail-viz-svg"),
     chartVizSvg: document.getElementById("chart-viz-svg"),
     chartTitle: document.getElementById("chart-title"),
+    chartBox: document.getElementById("chart-box"),
+    plsVizSvg: document.getElementById("pls-viz-svg"),
 
     uiScaleSlider: document.getElementById("ui-scale-slider"),
     uiScaleValue: document.getElementById("ui-scale-value"),
@@ -131,7 +129,9 @@
     resumeCablesCheck: document.getElementById("resume-cables-check"),
     pauseConnectBtn: document.getElementById("pause-connect-btn"),
     resumeSeqBtn: document.getElementById("resume-seq-btn"),
-    autoScanPanel: document.getElementById("auto-scan-panel"),
+    autoScanFields: document.querySelectorAll(".auto-scan-fields"),
+    autoScanHint: document.getElementById("auto-scan-hint"),
+    manualScanHint: document.getElementById("manual-scan-hint"),
     autoScanCheck: document.getElementById("auto-scan-check"),
     manualScanRadio: document.getElementById("manual-scan-radio"),
     autoScanLabel: document.getElementById("auto-scan-label"),
@@ -336,7 +336,6 @@
       setStatusPill(el.scannerStatusBadge, el.scannerStatusText, text, level, "Scanner: " + device);
     }
 
-    el.autoScanPanel.classList.toggle("hidden", isManual);
     el.scannerManualHint.classList.toggle("hidden", !isManual);
     el.scannerConnectBtn.classList.toggle("hidden", isManual);
     el.autoScanLabel.title = isManual
@@ -345,8 +344,9 @@
     el.manualScanRadio.disabled = !isIdle;
     el.autoScanCheck.disabled = !isIdle || isManual;
     el.scannerSimTag.classList.toggle("hidden", scanner.mode !== "mock");
-    el.autoScanPanel.querySelectorAll("input, select").forEach(function (input) {
-      input.disabled = !isIdle || !scanner.info;
+    el.autoScanFields.forEach(function (box) {
+      box.classList.toggle("hidden", isManual);
+      box.querySelectorAll("input").forEach(function (input) { input.disabled = !isIdle || !scanner.info; });
     });
     if (scanner.info) {
       fillSteps(el.scanResolution, el.scanResolutionText, scanner.info.resolutions, "high");
@@ -360,7 +360,12 @@
     el.scannerConnectBtn.textContent = scanner.connected ? "Scanner trennen" : "Scanner verbinden";
     el.scannerConnectBtn.disabled = !isIdle || Boolean(scanner.busy);
 
-    el.manualScanBox.classList.toggle("hidden", Boolean(scanner.automatic_run) || autoSelected);
+    el.manualScanBox.classList.toggle("hidden", autoSelected);
+    el.manualScanHint.classList.toggle("hidden", !autoSelected);
+    el.autoScanHint.classList.toggle("hidden", autoSelected);
+    el.autoScanHint.textContent = isManual
+      ? "Der Scanner-Modus steht auf „Manuell“. Er lässt sich in den Einstellungen ändern."
+      : "Zum Nutzen oben in der Leiste „Automatik“ wählen.";
     el.autoScanProgress.classList.toggle("hidden", !scanner.automatic_run);
     el.autoScanProgressText.textContent = scanner.busy || isPaused
       ? phaseText + " (" + job.scan_name + ")"
@@ -396,7 +401,7 @@
 
   function renderWarmup() {
     if (!ifmDetected) {
-      el.warmupDisplay.textContent = "Warte auf Interferometer…";
+      el.warmupDisplay.textContent = "Warte auf Gerät…";
       el.warmupDisplay.className = "mono";
       updateSeqStartAvailability();
       return;
@@ -584,10 +589,15 @@
     }
 
     if (status.env) {
-      el.envTemp.textContent = fmt(status.env.temp_c, 2);
-      el.envPress.textContent = fmt(status.env.pressure_hpa, 2);
-      el.envRh.textContent = fmt(status.env.rh_pct, 1);
-      el.envNair.textContent = fmt(status.env.n_air, 8);
+      // Show the values in use, but never overwrite a field that is being edited.
+      [
+        [el.envTempInput, fmt(status.env.temp_c, 2)],
+        [el.envPressInput, fmt(status.env.pressure_hpa, 2)],
+        [el.envRhInput, fmt(status.env.rh_pct, 1)],
+      ].forEach(function (pair) {
+        if (document.activeElement !== pair[0]) { pair[0].value = pair[1]; }
+      });
+      el.envFields.title = "Werte für die Luftkompensation, Übernahme mit Enter. Brechungsindex n = " + fmt(status.env.n_air, 8);
       const isWut = status.env.source_mode === "wut_webthermograph";
       if (el.envSourceTag) {
         if (isWut) {
@@ -606,9 +616,6 @@
         el.envTempInput.title = isWut
           ? "Temperatur wird automatisch alle 5 s vom W&T Webthermograph abgerufen"
           : "";
-        if (isWut && document.activeElement !== el.envTempInput) {
-          el.envTempInput.value = fmt(status.env.temp_c, 2);
-        }
       }
     }
 
@@ -638,6 +645,7 @@
     renderProjectHistory(status.project_artifacts || null);
     renderRailViz(status);
     renderMeasurementChart(status);
+    renderPlsViz(status);
     updateDeviceStatusBadges(status);
     handleAudioTransitions(seqState, faultState, status);
     if (status.stage && !status.stage.is_moving) {
@@ -684,6 +692,7 @@
     prevAwaitingRetry = awaitingRetry;
     if (prevSeqStateForAudio !== null && seqState !== prevSeqStateForAudio) {
       if (seqState === "READY_FOR_TLS" && !automatic) {
+        revealSection("pls", "pls-manual");
         playTone(880, 120, 0);
         playTone(1174, 150, 150);
       } else if (seqState === "FAULT_LATCHED" || seqState === "PAUSED" || faultState === "BEAM_LOST") {
@@ -931,8 +940,9 @@
     });
     const manualRows = status.manual_measurements || [];
 
-    const padL = 62, padR = 24, padT = 18, padB = 30;
-    const W = 1000, H = 180;
+    const padL = 62, padR = 24, padT = 8, padB = 22;
+    const W = 1000, H = 100;
+    el.chartBox.classList.toggle("hidden", seqSteps.length === 0 && manualRows.length === 0);
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
 
@@ -1011,10 +1021,47 @@
       return;
     }
 
-    if (el.chartTitle) {
-      el.chartTitle.textContent = "Messwerte-Visualisierung";
+  }
+
+  // Sketch of the configured scan window. The scanner does not deliver profile data yet.
+  function renderPlsViz(status) {
+    const scanner = status.scanner || { mode: "manual" };
+    const label = function (x, y, size, color, text) {
+      return '<text x="' + x + '" y="' + y + '" font-size="' + size + '" fill="var(--' + color + ')">' + text + "</text>";
+    };
+    if (scanner.mode === "manual" || !scanner.info) {
+      const text = scanner.mode === "manual"
+        ? "Scanner-Modus „Manuell“: LK5Control erhält keine Daten vom Profillaserscanner."
+        : "Scanner nicht verbunden.";
+      el.plsVizSvg.innerHTML = '<g text-anchor="middle">' + label(500, 69, 13, "muted", text) + "</g>";
+      return;
     }
-    el.chartVizSvg.innerHTML = '<text x="500" y="95" text-anchor="middle" font-size="13" fill="var(--muted)">Noch keine Messwerte vorhanden – manuelle Messung aufnehmen oder Messreihe starten.</text>';
+    // zeroDeg: direction of 0° on screen, clockwise from the top.
+    const sector = function (cx, from, to, zeroDeg) {
+      const cy = 65, r = 52;
+      const ring = '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="none" stroke="var(--viz-rail)" stroke-width="1.5"/>';
+      if (!(to > from)) { return ring; }
+      const point = function (deg) {
+        const rad = (deg + zeroDeg) * Math.PI / 180;
+        return (cx + r * Math.sin(rad)).toFixed(1) + "," + (cy - r * Math.cos(rad)).toFixed(1);
+      };
+      const area = to - from >= 360
+        ? '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '"'
+        : '<path d="M' + cx + "," + cy + " L" + point(from) + " A" + r + "," + r + " 0 " + (to - from > 180 ? 1 : 0) + " 1 " + point(to) + ' Z"';
+      return ring + area + ' fill="var(--primary-soft)" stroke="var(--viz-line)" stroke-width="1.5"/>' +
+        '<circle cx="' + cx + '" cy="' + cy + '" r="5" fill="var(--viz-device)"/>';
+    };
+    const range = function (from, to) { return fmt(from, 0) + "° bis " + fmt(to, 0) + "°"; };
+    const v = [el.scanVFrom.valueAsNumber, el.scanVTo.valueAsNumber];
+    const hz = [el.scanHzFrom.valueAsNumber, el.scanHzTo.valueAsNumber];
+    el.plsVizSvg.innerHTML =
+      sector(80, v[0], v[1], 180) +
+      label(150, 60, 12, "muted", "Vertikal (Profil)") + label(150, 80, 14, "text", range(v[0], v[1])) +
+      sector(390, hz[0], hz[1], 0) +
+      label(460, 60, 12, "muted", "Horizontal (Draufsicht)") + label(460, 80, 14, "text", range(hz[0], hz[1])) +
+      label(690, 50, 12, "muted", "Eingestellter Scanbereich") +
+      label(690, 70, 14, "text", "Auflösung " + stepValue(el.scanResolution) + ", Qualität " + stepValue(el.scanQuality)) +
+      label(690, 90, 12, "muted", "Noch keine Profildaten vom Scanner");
   }
 
   async function pollHealth() {
@@ -1158,20 +1205,29 @@
     });
   }
 
-  if (el.envApplyBtn) {
-    el.envApplyBtn.addEventListener("click", function () {
+  const envInputs = [el.envTempInput, el.envPressInput, el.envRhInput];
+  envInputs.forEach(function (input) {
+    input.addEventListener("keydown", function (event) {
+      if (event.key === "Enter") { input.blur(); }
+    });
+    input.addEventListener("change", function () {
+      // An empty field would otherwise be sent as 0.
+      if (envInputs.some(function (field) { return !Number.isFinite(field.valueAsNumber); })) {
+        showFeedback("Umgebungsdaten nicht übernommen: Bitte eine Zahl eingeben.", true);
+        return;
+      }
       runAction(
         "POST",
         "/api/environment",
         {
-          temp_c: Number(el.envTempInput.value),
-          pressure_hpa: Number(el.envPressInput.value),
-          rh_pct: Number(el.envRhInput.value),
+          temp_c: el.envTempInput.valueAsNumber,
+          pressure_hpa: el.envPressInput.valueAsNumber,
+          rh_pct: el.envRhInput.valueAsNumber,
         },
         "Umgebungsdaten übernommen und an Interferometer gesendet."
       );
     });
-  }
+  });
 
   el.moveBtn.addEventListener("click", function () {
     runAction(
@@ -1225,6 +1281,7 @@
         connected ? "Vor dem Start bestätigen, dass die Kabel am Scankopf frei sind." : "Zuerst mit dem Scanner verbinden.",
         true
       );
+      if (connected) { revealSection("pls", "pls-auto"); }
       (connected ? el.cablesCheck : el.scannerConnectBtn).focus();
       return;
     }
@@ -1450,8 +1507,8 @@
     left: 350,
     bottom: 165,
     strip: true,
-    panels: { project: true, settings: true, data: true },
-    sections: { run: true, position: true, scan: true, env: false },
+    panels: { stage: true, pls: true, data: true },
+    sections: { "stage-manual": true, "stage-auto": true, "pls-manual": true, "pls-auto": true, "pls-params": true },
   };
   const workspace = document.getElementById("workspace");
   const sections = Array.from(document.querySelectorAll("details[data-section]"));
@@ -1485,11 +1542,11 @@
   function applyLayout() {
     workspace.style.setProperty("--left-w", panelSize("left") + "px");
     workspace.style.setProperty("--bottom-h", panelSize("bottom") + "px");
-    ["project", "settings", "data"].forEach(function (name) {
+    ["stage", "pls", "data"].forEach(function (name) {
       document.getElementById("panel-" + name).classList.toggle("hidden", !layout.panels[name]);
       document.querySelector("[data-panel='" + name + "']").setAttribute("aria-pressed", String(layout.panels[name]));
     });
-    const leftVisible = layout.panels.project || layout.panels.settings;
+    const leftVisible = layout.panels.stage || layout.panels.pls;
     document.getElementById("col-left").classList.toggle("hidden", !leftVisible);
     document.getElementById("split-left").classList.toggle("hidden", !leftVisible);
     document.getElementById("split-bottom").classList.toggle("hidden", !layout.panels.data);
@@ -1500,6 +1557,14 @@
   function saveLayout() {
     localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout));
     applyLayout();
+  }
+
+  // Bring a control the operator needs now into view, even if its section was closed.
+  function revealSection(panel, section) {
+    layout.panels[panel] = true;
+    layout.sections[section] = true;
+    saveLayout();
+    document.querySelector("[data-section='" + section + "']").scrollIntoView({ block: "nearest" });
   }
 
   function bindSplitter(id, key, sizeAt, arrows) {
@@ -1567,12 +1632,18 @@
     if (layout.panels.data && !el.logPane.classList.contains("hidden")) { refreshLogs(); }
   }, 2000);
 
+  // The name field takes the place of the project list while a project is created.
+  function showProjectForm(open) {
+    el.projectNewPopover.classList.toggle("hidden", !open);
+    el.projectSelect.classList.toggle("hidden", open);
+    el.projectNewToggleBtn.textContent = open ? "Zurück" : "Neu";
+    el.projectNewToggleBtn.setAttribute("aria-expanded", String(open));
+    if (open) { el.projectNameInput.focus(); }
+  }
+
   if (el.projectNewToggleBtn && el.projectNewPopover) {
     el.projectNewToggleBtn.addEventListener("click", function () {
-      el.projectNewPopover.classList.toggle("hidden");
-      if (!el.projectNewPopover.classList.contains("hidden") && el.projectNameInput) {
-        el.projectNameInput.focus();
-      }
+      showProjectForm(el.projectNewPopover.classList.contains("hidden"));
     });
   }
 
@@ -1587,9 +1658,7 @@
       if (el.projectNameInput) {
         el.projectNameInput.value = "";
       }
-      if (el.projectNewPopover) {
-        el.projectNewPopover.classList.add("hidden");
-      }
+      showProjectForm(false);
     });
   }
 

@@ -145,7 +145,7 @@ body {
   flex-direction: column;
   justify-content: space-between;
   gap: 0.2rem;
-  padding: 0.4rem 0.6rem 0.2rem;
+  padding: 0.4rem 0.42rem 0.2rem;
   border-right: 1px solid var(--border-strong);
 }
 
@@ -162,8 +162,7 @@ body {
   color: var(--muted);
 }
 
-.conn-grid,
-.view-grid {
+.conn-grid {
   display: grid;
   grid-template-columns: auto auto;
   gap: 0.3rem;
@@ -175,9 +174,9 @@ body {
   align-items: center;
   justify-content: center;
   gap: 0.25rem;
-  min-width: 4.4rem;
+  min-width: 3.9rem;
   height: 3.4rem;
-  padding: 0.3rem 0.5rem;
+  padding: 0.3rem 0.35rem;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--field);
@@ -225,8 +224,9 @@ body {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  min-width: 10rem;
-  font-size: 0.78rem;
+  min-width: 8.4rem;
+  font-size: 0.72rem;
+  white-space: nowrap;
 }
 
 .metric-caption {
@@ -245,24 +245,16 @@ body {
   cursor: pointer;
 }
 
-.chips {
+.env-fields {
   display: grid;
-  grid-template-columns: auto auto;
-  gap: 0.3rem;
+  grid-template-columns: repeat(2, 4.6rem);
+  gap: 0.15rem 0.4rem;
+  align-items: end;
 }
 
-.chip {
-  padding: 0.15rem 0.5rem;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--field);
-  font-size: 0.76rem;
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-  white-space: nowrap;
-}
-
-.chips .badge { text-align: center; }
+.env-fields label { font-size: 0.66rem; line-height: 1.2; color: var(--muted); }
+.env-fields input[type="number"] { display: block; width: 100%; padding: 0.05rem 0.3rem; font-size: 0.76rem; }
+.env-fields .badge { padding-inline: 0.2rem; font-size: 0.68rem; text-align: center; white-space: nowrap; }
 
 /* Statusfelder und Hinweise */
 .badge {
@@ -363,8 +355,8 @@ body {
   overflow: hidden;
 }
 
-.dock-project { flex: 0 1 auto; max-height: 30%; }
-.dock-settings { flex: 1; }
+/* Beide Einstellfelder teilen sich die Höhe nach ihrem Inhalt */
+.dock-settings { flex: 1 1 auto; min-height: 6rem; }
 .dock-live { flex: 1; }
 .dock-data { flex: none; height: var(--bottom-h, 165px); }
 
@@ -438,14 +430,19 @@ body {
 .pane-tools input { min-width: 15rem; }
 
 /* Projekt */
-.project-row {
-  display: flex;
-  gap: 0.35rem;
-  margin-bottom: 0.4rem;
+.project-tools {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  width: 9rem;
+  gap: 0.3rem;
 }
 
-.project-row select,
-.project-row input { flex: 1; min-width: 0; }
+.project-row { display: flex; gap: 0.3rem; }
+.project-row .btn { flex: 1; }
+.project-row input { flex: 1 1 4rem; min-width: 0; }
+.project-row input + .btn { flex: none; }
+.pane-files { padding: 0.4rem 0.6rem; }
 
 .project-history-list {
   font-size: 0.78rem;
@@ -473,7 +470,7 @@ body {
 
 .col-left .btn.btn-drive { font-size: clamp(0.9rem, 5.2cqi, 1.15rem); }
 
-/* Messeinstellungen */
+/* Motorschlitten- und PLS-Einstellungen */
 .section { border-bottom: 1px solid var(--border); padding-bottom: 0.15rem; }
 .section[open] { padding-bottom: 0.7rem; }
 
@@ -504,10 +501,10 @@ body {
   gap: 0.45rem 0.6rem;
 }
 
-.form-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 0.5rem; }
 .form-grid .wide { grid-column: 1 / -1; }
 
 .form-grid label,
+.scan-box label,
 .pos-row label {
   font-size: 0.74rem;
   font-weight: 600;
@@ -574,23 +571,21 @@ body {
 
 .run-meta progress { width: 7rem; height: 0.5rem; accent-color: var(--primary); }
 
-.action-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.75rem;
-  min-height: 2.6rem;
-  margin-bottom: 0.5rem;
-  padding: 0.35rem 0.7rem;
-  background: var(--field);
-  border-left: 3px solid var(--primary);
-}
+.live-field + .live-field { margin-top: 0.6rem; }
+.live-field h3 { margin: 0 0 0.35rem; font-size: 0.8rem; font-weight: 600; }
+.live-field-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 0.75rem; font-size: 0.78rem; }
+.dock-live .banner-warn { margin-bottom: 0.5rem; }
 
 .scan-box {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.15rem 0.45rem;
 }
+
+.scan-box label { grid-column: 1 / -1; }
+.scan-box input { min-width: 0; }
+.section p { margin: 0 0 0.4rem; }
+.section .check-line { margin-top: 0.5rem; font-size: 0.78rem; }
 
 .check-line {
   display: flex;
@@ -641,7 +636,7 @@ body {
   border-radius: 8px;
 }
 
-.viz-box svg { display: block; width: 100%; height: auto; }
+.viz-box svg { display: block; width: 100%; height: auto; max-height: 12rem; }
 .viz-title { font-size: 0.78rem; }
 
 .hint-inline { font-size: 0.75rem; color: var(--muted); }
