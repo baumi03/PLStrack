@@ -1664,11 +1664,11 @@ class BridgeController:
     def control_scanner_head(
         self, action: str, angle_deg: Any = None, cables_confirmed: bool = False
     ) -> Dict[str, Any]:
-        """Align the scan head by hand: move, reference, hold or release."""
+        """Align the scan head by hand: initialize, move, hold or release."""
         if self._scanner is None:
             raise StateConflictError("Scanner ist auf 'Manuell' eingestellt")
         angle = self._validate_finite_float(angle_deg, "angle_deg") if action == "move" else None
-        if action in ("move", "reference") and cables_confirmed is not True:
+        if action in ("initialize", "move") and cables_confirmed is not True:
             raise ValidationError("Kabel am drehenden Scankopf müssen bestätigt werden")
         with self._state_lock:
             if (

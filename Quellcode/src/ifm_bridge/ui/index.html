@@ -25,7 +25,6 @@
   </svg>
 
   <header class="topbar">
-    <img src="/lk5_control.png" alt="LK5 Control" title="LK5 Control" class="app-logo">
     <nav id="command-strip" class="strip" aria-label="Befehlsleiste">
     <div class="strip-group">
       <div class="strip-body conn-grid" aria-label="Gerätestatus">
@@ -85,9 +84,9 @@
 
     <div class="strip-group">
       <div class="strip-body">
-        <button id="home-btn" type="button" class="tool" data-idle-only="1" title="Referenzfahrt (Home)"><svg class="ico"><use href="#i-home"/></svg>Referenz</button>
+        <button id="home-btn" type="button" class="tool" data-idle-only="1" title="Referenzfahrt des Motorschlittens (Home)"><svg class="ico"><use href="#i-home"/></svg>Referenz</button>
       </div>
-      <div class="strip-caption">Position</div>
+      <div class="strip-caption">Motorschlitten</div>
     </div>
 
     <div class="strip-group">
@@ -109,13 +108,11 @@
       <button id="token-save-btn" type="button" class="btn btn-secondary btn-sm">Übernehmen</button>
     </div>
     <div class="topbar-right">
-      <button type="button" class="btn btn-icon" data-panel="stage" title="Motorschlitteneinstellungen ein-/ausblenden" aria-label="Motorschlitteneinstellungen ein-/ausblenden"><svg class="ico"><use href="#i-stage"/></svg></button>
-      <button type="button" class="btn btn-icon" data-panel="pls" title="PLS-Einstellungen ein-/ausblenden" aria-label="PLS-Einstellungen ein-/ausblenden"><svg class="ico"><use href="#i-scan"/></svg></button>
-      <button type="button" class="btn btn-icon" data-panel="data" title="Daten und Meldungen ein-/ausblenden" aria-label="Daten und Meldungen ein-/ausblenden"><svg class="ico"><use href="#i-table"/></svg></button>
-      <button id="layout-reset-btn" type="button" class="btn btn-icon" title="Ansicht zurücksetzen" aria-label="Ansicht zurücksetzen"><svg class="ico"><use href="#i-reset"/></svg></button>
-      <button id="settings-open-btn" type="button" class="btn btn-icon" title="Einstellungen (Hardware, Design, Skalierung, Ton)" aria-label="Einstellungen">
-        <svg class="ico"><use href="#i-sliders"/></svg>
-      </button>
+      <button data-panel="stage" type="button" class="tool tool-view" title="Motorschlitteneinstellungen ein-/ausblenden" aria-label="Motorschlitteneinstellungen ein-/ausblenden"><svg class="ico"><use href="#i-stage"/></svg><span>Schlitten</span></button>
+      <button data-panel="pls" type="button" class="tool tool-view" title="PLS-Einstellungen ein-/ausblenden" aria-label="PLS-Einstellungen ein-/ausblenden"><svg class="ico"><use href="#i-scan"/></svg><span>PLS</span></button>
+      <button data-panel="data" type="button" class="tool tool-view" title="Daten und Meldungen ein-/ausblenden" aria-label="Daten und Meldungen ein-/ausblenden"><svg class="ico"><use href="#i-table"/></svg><span>Daten</span></button>
+      <button id="layout-reset-btn" type="button" class="tool tool-view" title="Ansicht zurücksetzen" aria-label="Ansicht zurücksetzen"><svg class="ico"><use href="#i-reset"/></svg><span>Ansicht</span></button>
+      <button id="settings-open-btn" type="button" class="tool tool-view" title="Einstellungen (Hardware, Design, Skalierung, Ton)" aria-label="Einstellungen (Hardware, Design, Skalierung, Ton)"><svg class="ico"><use href="#i-sliders"/></svg><span>Optionen</span></button>
     </div>
   </header>
 
@@ -214,6 +211,7 @@
                 <input id="head-cables-check" type="checkbox">
                 <span>Kabel am Scankopf sind frei, er darf sich drehen.</span>
               </label>
+              <button id="head-init-btn" type="button" class="btn btn-secondary head-init" title="Horizontalmotor initialisieren. Der Scankopf dreht sich dabei.">Motor initialisieren</button>
               <div class="drive-bar">
                 <button type="button" class="btn btn-primary" data-head-step="-10">&minus;10°</button>
                 <button type="button" class="btn btn-primary" data-head-step="-1">&minus;1°</button>
@@ -225,32 +223,11 @@
               <div class="pos-row">
                 <label>Ziel [°]<input id="head-target" type="number" min="0" max="360" step="0.001" value="0"></label>
                 <button id="head-move-btn" type="button" class="btn btn-primary">Anfahren</button>
-                <button id="head-ref-btn" type="button" class="btn btn-secondary" title="Referenzfahrt des Horizontalmotors. Der Scankopf dreht sich.">Referenzfahrt</button>
-              </div>
-              <div class="pos-row">
                 <button id="head-hold-btn" type="button" class="btn btn-secondary" aria-pressed="false" title="Aktuellen Winkel aktiv halten oder den Motor freigeben">Halten</button>
-                <button id="head-from-btn" type="button" class="btn btn-secondary" title="Aktuellen Winkel als Beginn des horizontalen Scanbereichs übernehmen">Als „von“</button>
-                <button id="head-to-btn" type="button" class="btn btn-secondary" title="Aktuellen Winkel als Ende des horizontalen Scanbereichs übernehmen">Als „bis“</button>
               </div>
-            </fieldset>
-
-            <fieldset id="v-controls" class="align-group">
-              <legend>Vertikale Ausrichtung</legend>
-              <p class="hint-inline">Der Spiegel dreht immer ganz herum. Eingestellt wird der Ausschnitt, den der nächste automatische Scan aufnimmt.</p>
-              <div class="drive-bar">
-                <button type="button" class="btn btn-primary" data-v-step="-10">&minus;10°</button>
-                <button type="button" class="btn btn-primary" data-v-step="-1">&minus;1°</button>
-                <output id="v-window-text" class="v-window">–</output>
-                <button type="button" class="btn btn-primary" data-v-step="1">+1°</button>
-                <button type="button" class="btn btn-primary" data-v-step="10">+10°</button>
-              </div>
-              <div class="step-slider">
-                <label for="v-center">Mitte</label><output id="v-center-text" for="v-center">–</output>
-                <input id="v-center" class="range-slider" type="range" min="1" max="359" step="1" value="180">
-              </div>
-              <div class="step-slider">
-                <label for="v-span">Öffnung</label><output id="v-span-text" for="v-span">–</output>
-                <input id="v-span" class="range-slider" type="range" min="2" max="360" step="2" value="320">
+              <div class="pos-row pos-row-2">
+                <button id="head-from-btn" type="button" class="btn btn-secondary" title="Aktuellen Winkel als Beginn des horizontalen Scanbereichs übernehmen">Als Scanbeginn</button>
+                <button id="head-to-btn" type="button" class="btn btn-secondary" title="Aktuellen Winkel als Ende des horizontalen Scanbereichs übernehmen">Als Scanende</button>
               </div>
             </fieldset>
 

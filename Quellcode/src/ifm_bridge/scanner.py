@@ -25,7 +25,7 @@ _LOGGER = logging.getLogger("ifm_bridge.scanner")
 # (same rule as PLSmon). Repeated reports of one revision are not counted.
 IDLE_REVISIONS_REQUIRED = 3
 
-HEAD_ACTIONS = ("move", "reference", "hold", "release")
+HEAD_ACTIONS = ("initialize", "move", "hold", "release")
 HEAD_TOLERANCE_DEG = 0.05
 
 
@@ -104,11 +104,7 @@ class ScannerStatus:
 
 @dataclass(frozen=True)
 class HeadStatus:
-    """Horizontal motor of the scan head. ``angle_deg`` is None without motor reference.
-
-    There is no vertical counterpart: the mirror always turns fully, only the recorded
-    vertical window can be chosen (see :class:`ScanSettings`).
-    """
+    """Horizontal motor of the scan head. ``angle_deg`` is None until it is initialized."""
 
     angle_deg: Optional[float]
     moving: bool
@@ -155,7 +151,7 @@ class ScannerBackend(Protocol):
         ...
 
     def reference_head(self) -> None:
-        """Start the motor reference run; returns without waiting."""
+        """Start the motor initialization (it turns the head); returns without waiting."""
         ...
 
     def hold_head(self, enabled: bool) -> None:
@@ -267,8 +263,9 @@ class ScanRunner:
     def start_head_action(
         self, action: str, angle_deg: Optional[float], permitted: Callable[[], bool]
     ) -> None:
-        """Turn, reference, hold or release the head in the worker thread.
+        """Initialize, turn, hold or release the head in the worker thread.
 
+        Initializing turns the head. A move does it first if it has not been done yet.
         ``permitted`` has the same meaning as in :meth:`start`.
         """
         if action not in HEAD_ACTIONS:
@@ -282,8 +279,8 @@ class ScanRunner:
                 raise ScannerError("Scanner ist noch beschäftigt")
             if self._info is None or self._head is None:
                 raise ScannerError("Scanner ist nicht verbunden")
-            if action in ("move", "hold") and not self._head.referenced:
-                raise ScannerError("Keine Motorreferenz: zuerst die Referenzfahrt starten")
+            if action == "hold" and not self._head.referenced:
+                raise ScannerError("Winkel noch unbekannt: zuerst den Motor initialisieren")
             self._stop = threading.Event()
             self._head_action = action
             self._head_error = ""
@@ -326,11 +323,19 @@ class ScanRunner:
             if self._backend.read_head().holding != (action == "hold"):
                 raise ScannerError("Halten oder Freigeben vom Scanner nicht bestätigt")
             return
-        if action == "reference":
+        if action == "initialize" or not self._backend.read_head().referenced:
             self._backend.reference_head()
-        else:
-            assert angle_deg is not None
-            self._backend.move_head(angle_deg)
+            if not self._wait_head_stopped(stop).referenced:
+                raise ScannerError("Horizontalmotor konnte nicht initialisiert werden")
+        if action == "initialize":
+            return
+        assert angle_deg is not None
+        self._backend.move_head(angle_deg)
+        angle = self._wait_head_stopped(stop).angle_deg
+        if angle is None or abs(angle - angle_deg) > HEAD_TOLERANCE_DEG:
+            raise ScannerError(f"Zielwinkel nicht erreicht (Ist {angle}°)")
+
+    def _wait_head_stopped(self, stop: threading.Event) -> HeadStatus:
         deadline = time.monotonic() + self._head_timeout_s
         while True:
             if stop.wait(min(self._poll_s, 0.2)):
@@ -339,13 +344,9 @@ class ScanRunner:
             with self._lock:
                 self._head = head
             if not head.moving:
-                break
+                return head
             if time.monotonic() > deadline:
                 raise ScannerError("Drehung nicht innerhalb des Zeitlimits beendet")
-        if not head.referenced or head.angle_deg is None:
-            raise ScannerError("Motorreferenz vom Scanner nicht bestätigt")
-        if angle_deg is not None and abs(head.angle_deg - angle_deg) > HEAD_TOLERANCE_DEG:
-            raise ScannerError(f"Zielwinkel nicht erreicht (Ist {head.angle_deg:.3f}°)")
 
     def _refresh_head(self) -> None:
         """Update the displayed angle; without an answer it counts as unknown."""
@@ -603,7 +604,7 @@ class MockScannerBackend:
         self._scan_started: Optional[float] = None
         self._scan_name = ""
         self._settings: Optional[ScanSettings] = None
-        # Simulated head: after power-on the motor has no reference.
+        # Simulated head: after power-on the motor is not initialized.
         self._head_angle = 143.672
         self._head_target = self._head_angle
         self._head_time = 0.0

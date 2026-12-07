@@ -162,19 +162,12 @@
     headSlider: document.getElementById("head-slider"),
     headTarget: document.getElementById("head-target"),
     headMoveBtn: document.getElementById("head-move-btn"),
-    headRefBtn: document.getElementById("head-ref-btn"),
+    headInitBtn: document.getElementById("head-init-btn"),
     headHoldBtn: document.getElementById("head-hold-btn"),
     headStopBtn: document.getElementById("head-stop-btn"),
     headFromBtn: document.getElementById("head-from-btn"),
     headToBtn: document.getElementById("head-to-btn"),
     headStepBtns: document.querySelectorAll("[data-head-step]"),
-    vControls: document.getElementById("v-controls"),
-    vStepBtns: document.querySelectorAll("[data-v-step]"),
-    vCenter: document.getElementById("v-center"),
-    vCenterText: document.getElementById("v-center-text"),
-    vSpan: document.getElementById("v-span"),
-    vSpanText: document.getElementById("v-span-text"),
-    vWindowText: document.getElementById("v-window-text"),
     planBox: document.getElementById("plan-box"),
     planStart: document.getElementById("plan-start"),
     planInterval: document.getElementById("plan-interval"),
@@ -428,30 +421,25 @@
     } else if (!noRun) {
       lock = "Während einer Messreihe oder Fehlersperre gesperrt.";
     } else if (!head.referenced && !head.action) {
-      lock = (head.error ? head.error + ". " : "") + "Keine Motorreferenz: Zuerst die Referenzfahrt starten.";
+      lock = (head.error ? head.error + ". " : "") + "Winkel noch unbekannt: Zuerst den Motor initialisieren. Der Scankopf dreht sich dabei.";
     }
     el.headLock.textContent = lock;
     el.headLock.classList.toggle("hidden", !lock);
     el.headInfo.textContent = head.angle_deg === null
-      ? (head.action === "reference" ? "Referenzfahrt läuft" : "")
+      ? (head.action ? "Motor wird initialisiert" : "")
       : "Horizontal " + fmt(head.angle_deg, 3) + "°" + (head.action === "move" ? " | dreht" : "") + (head.holding ? " | gehalten" : "");
 
     if (!scanner.connected) { el.headCablesCheck.checked = false; }
     el.headCablesCheck.disabled = !scanner.connected || !noRun;
-    const canMove = ready && Boolean(head.referenced) && cables;
-    el.headStepBtns.forEach(function (btn) { btn.disabled = !canMove; });
-    el.headMoveBtn.disabled = !canMove;
-    el.headSlider.disabled = el.headTarget.disabled = !ready || !head.referenced;
-    el.headRefBtn.disabled = !(ready && cables);
+    el.headStepBtns.forEach(function (btn) { btn.disabled = !(ready && cables && head.referenced); });
+    el.headMoveBtn.disabled = el.headInitBtn.disabled = !(ready && cables);
+    el.headSlider.disabled = el.headTarget.disabled = !ready;
     el.headHoldBtn.disabled = !ready || !head.referenced;
     el.headHoldBtn.setAttribute("aria-pressed", String(Boolean(head.holding)));
     el.headStopBtn.disabled = !head.action;
     // The scan window of Z+F scanners ends at 181°.
     const usable = ready && seqState === "IDLE" && head.angle_deg !== null && head.angle_deg <= 181;
     el.headFromBtn.disabled = el.headToBtn.disabled = !usable;
-
-    el.vControls.disabled = el.scanVFrom.disabled;
-    renderVerticalWindow();
   }
 
   function sendHead(action, angle) {
@@ -465,35 +453,6 @@
   function setHeadTarget(angle) {
     el.headTarget.value = String(Number(angle.toFixed(3)));
     el.headSlider.value = String(angle);
-  }
-
-  // The vertical sliders and the "Vertikal von/bis" fields show the same window.
-  // vSpanWanted keeps the chosen opening while the window is squeezed near 0° or 360°.
-  let vSpanWanted = 320;
-  function verticalWindow() {
-    const from = el.scanVFrom.valueAsNumber;
-    const to = el.scanVTo.valueAsNumber;
-    return to > from ? { center: (from + to) / 2, span: to - from } : null;
-  }
-
-  function renderVerticalWindow() {
-    const win = verticalWindow();
-    el.vWindowText.textContent = win ? fmt(el.scanVFrom.value, 0) + "–" + fmt(el.scanVTo.value, 0) + "°" : "–";
-    if (!win) { return; }
-    el.vCenterText.textContent = fmt(win.center, 0) + "°";
-    el.vSpanText.textContent = fmt(win.span, 0) + "°";
-    if (document.activeElement !== el.vCenter) { el.vCenter.value = String(win.center); }
-    if (document.activeElement !== el.vSpan) { el.vSpan.value = String(win.span); }
-  }
-
-  function setVerticalWindow(centerDeg, spanDeg) {
-    const center = Math.max(1, Math.min(359, centerDeg));
-    const half = Math.min(spanDeg / 2, center, 360 - center);
-    el.scanVFrom.value = String(Number((center - half).toFixed(1)));
-    el.scanVTo.value = String(Number((center + half).toFixed(1)));
-    el.cablesCheck.checked = false; // the confirmation belongs to the old window
-    renderVerticalWindow();
-    if (lastStatus) { renderPlsViz(lastStatus); }
   }
 
   // --- Time plan ---
@@ -1546,7 +1505,7 @@
       sendHead("move", angle);
     });
   });
-  el.headRefBtn.addEventListener("click", function () { sendHead("reference"); });
+  el.headInitBtn.addEventListener("click", function () { sendHead("initialize"); });
   el.headHoldBtn.addEventListener("click", function () {
     sendHead(lastStatus.scanner.head.holding ? "release" : "hold");
   });
@@ -1559,26 +1518,6 @@
       el.cablesCheck.checked = false;
       renderStatus(lastStatus);
       showFeedback(item[2] + " des horizontalen Scanbereichs: " + item[1].value + "°", false);
-    });
-  });
-
-  el.vCenter.addEventListener("input", function () { setVerticalWindow(el.vCenter.valueAsNumber, vSpanWanted); });
-  el.vSpan.addEventListener("input", function () {
-    vSpanWanted = el.vSpan.valueAsNumber;
-    const win = verticalWindow();
-    setVerticalWindow(win ? win.center : 180, vSpanWanted);
-  });
-  el.vStepBtns.forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      const win = verticalWindow();
-      setVerticalWindow((win ? win.center : 180) + Number(btn.dataset.vStep), vSpanWanted);
-    });
-  });
-  [el.scanVFrom, el.scanVTo].forEach(function (input) {
-    input.addEventListener("input", function () {
-      const win = verticalWindow();
-      if (win) { vSpanWanted = win.span; }
-      renderVerticalWindow();
     });
   });
 

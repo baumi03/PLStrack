@@ -369,30 +369,38 @@ def wait_head(rig: Rig) -> Dict[str, Any]:
     return wait_until(lambda: rig.ctrl.get_status()["scanner"]["head"], lambda h: not h["action"])
 
 
-def reference_head(rig: Rig) -> None:
+def turn_head(rig: Rig, angle_deg: float) -> Dict[str, Any]:
     rig.scanner.head_speed_deg_s = 5000.0
-    rig.ctrl.control_scanner_head("reference", cables_confirmed=True)
-    assert wait_head(rig)["referenced"]
+    rig.ctrl.control_scanner_head("move", angle_deg, cables_confirmed=True)
+    return wait_head(rig)
 
 
-def test_head_needs_reference_and_cable_confirmation(rig: Rig) -> None:
-    with pytest.raises(StateConflictError, match="Motorreferenz"):
-        rig.ctrl.control_scanner_head("move", 90.0, cables_confirmed=True)
+def test_first_move_initializes_the_motor(rig: Rig) -> None:
+    assert rig.ctrl.get_status()["scanner"]["head"]["angle_deg"] is None
+    with pytest.raises(StateConflictError, match="unbekannt"):
+        rig.ctrl.control_scanner_head("hold")
     with pytest.raises(ValidationError, match="Kabel"):
-        rig.ctrl.control_scanner_head("reference")
-    reference_head(rig)
+        rig.ctrl.control_scanner_head("move", 90.5)
     with pytest.raises(ValidationError, match="360"):
         rig.ctrl.control_scanner_head("move", 361.0, cables_confirmed=True)
-    rig.ctrl.control_scanner_head("move", 90.5, cables_confirmed=True)
-    head = wait_head(rig)
+    head = turn_head(rig, 90.5)
     assert head["angle_deg"] == 90.5 and head["error"] == ""
     rig.ctrl.control_scanner_head("hold")
     assert wait_head(rig)["holding"]
 
 
+def test_motor_can_be_initialized_separately(rig: Rig) -> None:
+    rig.scanner.head_speed_deg_s = 5000.0
+    with pytest.raises(ValidationError, match="Kabel"):
+        rig.ctrl.control_scanner_head("initialize")
+    rig.ctrl.control_scanner_head("initialize", cables_confirmed=True)
+    head = wait_head(rig)
+    assert head["referenced"] and head["angle_deg"] == 0.0 and head["error"] == ""
+
+
 @pytest.mark.parametrize("stop_name", ["stop_scanner_head", "emergency_stop"])
 def test_stop_ends_head_rotation(rig: Rig, stop_name: str) -> None:
-    reference_head(rig)
+    turn_head(rig, 5.0)
     rig.scanner.head_speed_deg_s = 10.0
     rig.ctrl.control_scanner_head("move", 300.0, cables_confirmed=True)
     with pytest.raises(StateConflictError, match="beschäftigt"):
@@ -409,18 +417,18 @@ def test_head_is_locked_during_run_and_after_fault(rig: Rig) -> None:
     rig.start()
     rig.wait_phase("SCANNING")
     with pytest.raises(StateConflictError, match="laufende Messreihe"):
-        rig.ctrl.control_scanner_head("reference", cables_confirmed=True)
+        rig.ctrl.control_scanner_head("move", 10.0, cables_confirmed=True)
     rig.ctrl.stop_scanner_head()  # must not touch the scan of the run
     rig.wait_phase("DONE")
     assert rig.scanner.stop_count == 0
     rig.ctrl.emergency_stop()
     with pytest.raises(StateConflictError):
-        rig.ctrl.control_scanner_head("reference", cables_confirmed=True)
+        rig.ctrl.control_scanner_head("move", 10.0, cables_confirmed=True)
 
 
 def test_connection_loss_while_turning_disconnects(rig: Rig) -> None:
     rig.scanner.head_speed_deg_s = 1.0
-    rig.ctrl.control_scanner_head("reference", cables_confirmed=True)
+    rig.ctrl.control_scanner_head("move", 10.0, cables_confirmed=True)
     rig.scanner.connection_lost = True
     assert "Scannerzustand unbekannt" in wait_head(rig)["error"]
     assert not rig.ctrl.get_status()["scanner"]["connected"]
