@@ -1,0 +1,1352 @@
+(function () {
+  "use strict";
+
+  const POLL_INTERVAL_MS = 250;
+  const MAX_MISSED_POLLS = 3;
+  const WARMUP_SECONDS_LIVE = 15 * 60;
+  const WARMUP_SECONDS_MOCK = 5;
+  const TOKEN_STORAGE_KEY = "ifm_bridge_session_token";
+
+  let missedPolls = 0;
+  let lastStatus = null;
+  let isMockMode = false;
+  let hwInfo = { ifmMode: "mock", stageMode: "mock", serialPort: "COM1" };
+  let ifmDetected = false;
+  let warmupRemaining = WARMUP_SECONDS_LIVE;
+  let warmupTimerId = null;
+
+  const el = {
+    ifmStatusBadge: document.getElementById("ifm-status-badge"),
+    ifmStatusText: document.getElementById("ifm-status-text"),
+    stageStatusBadge: document.getElementById("stage-status-badge"),
+    stageStatusText: document.getElementById("stage-status-text"),
+    tokenInput: document.getElementById("token-input"),
+    tokenSaveBtn: document.getElementById("token-save-btn"),
+    estopBtn: document.getElementById("estop-btn"),
+    connWarningBanner: document.getElementById("conn-warning-banner"),
+    faultBanner: document.getElementById("fault-banner"),
+    faultStateText: document.getElementById("fault-state-text"),
+    faultDetailText: document.getElementById("fault-detail-text"),
+    ackFaultBtn: document.getElementById("ack-fault-btn"),
+    feedbackBar: document.getElementById("feedback-bar"),
+
+    seqState: document.getElementById("seq-state"),
+    stagePos: document.getElementById("stage-pos"),
+    ifmDist: document.getElementById("ifm-dist"),
+    stageFlags: document.getElementById("stage-flags"),
+    activeRun: document.getElementById("active-run"),
+    stepProgress: document.getElementById("step-progress"),
+    beamPct: document.getElementById("beam-pct"),
+    beamValid: document.getElementById("beam-valid"),
+    beamBar: document.getElementById("beam-bar"),
+    envSourceTag: document.getElementById("env-source-tag"),
+    envTemp: document.getElementById("env-temp"),
+    envPress: document.getElementById("env-press"),
+    envRh: document.getElementById("env-rh"),
+    envNair: document.getElementById("env-nair"),
+    envTempInput: document.getElementById("env-temp-input"),
+    envPressInput: document.getElementById("env-press-input"),
+    envRhInput: document.getElementById("env-rh-input"),
+    envApplyBtn: document.getElementById("env-apply-btn"),
+
+    zeroBtn: document.getElementById("zero-btn"),
+    homeBtn: document.getElementById("home-btn"),
+    clearInitBtn: document.getElementById("clear-init-btn"),
+    driveLeftFastBtn: document.getElementById("drive-left-fast-btn"),
+    driveLeftSlowBtn: document.getElementById("drive-left-slow-btn"),
+    driveStopBtn: document.getElementById("drive-stop-btn"),
+    driveRightSlowBtn: document.getElementById("drive-right-slow-btn"),
+    driveRightFastBtn: document.getElementById("drive-right-fast-btn"),
+    moveTargetInput: document.getElementById("move-target-input"),
+    speedInput: document.getElementById("speed-input"),
+    moveBtn: document.getElementById("move-btn"),
+    jogStepInput: document.getElementById("jog-step-input"),
+    jogMinusBtn: document.getElementById("jog-minus-btn"),
+    jogPlusBtn: document.getElementById("jog-plus-btn"),
+
+    warmupDisplay: document.getElementById("warmup-display"),
+    warmupResetBtn: document.getElementById("warmup-reset-btn"),
+    operatorInput: document.getElementById("operator-input"),
+    targetColorSelect: document.getElementById("target-color-select"),
+    targetIdInput: document.getElementById("target-id-input"),
+    calibRefInput: document.getElementById("calib-ref-input"),
+    stepsInput: document.getElementById("steps-input"),
+    seqStartBtn: document.getElementById("seq-start-btn"),
+
+    scanIdInput: document.getElementById("scan-id-input"),
+    confirmScanBtn: document.getElementById("confirm-scan-btn"),
+    retryNotice: document.getElementById("retry-notice"),
+    driftValueText: document.getElementById("drift-value-text"),
+    retryStepBtn: document.getElementById("retry-step-btn"),
+    abortSeqBtn: document.getElementById("abort-seq-btn"),
+    resetSeqBtn: document.getElementById("reset-seq-btn"),
+    stepsTbody: document.getElementById("steps-tbody"),
+
+    manualLabelInput: document.getElementById("manual-label-input"),
+    manualMeasureBtn: document.getElementById("manual-measure-btn"),
+    manualResetBtn: document.getElementById("manual-reset-btn"),
+    manualCsvPath: document.getElementById("manual-csv-path"),
+    manualTbody: document.getElementById("manual-tbody"),
+
+    projectSelect: document.getElementById("project-select"),
+    projectNameInput: document.getElementById("project-name-input"),
+    projectCreateBtn: document.getElementById("project-create-btn"),
+    projectNewToggleBtn: document.getElementById("project-new-toggle-btn"),
+    projectNewPopover: document.getElementById("project-new-popover"),
+    projectOpenFolderBtn: document.getElementById("project-open-folder-btn"),
+    projectHistorySummary: document.getElementById("project-history-summary"),
+    projectHistoryList: document.getElementById("project-history-list"),
+    railVizSvg: document.getElementById("rail-viz-svg"),
+    chartVizSvg: document.getElementById("chart-viz-svg"),
+    chartTitle: document.getElementById("chart-title"),
+
+    uiScaleSlider: document.getElementById("ui-scale-slider"),
+    uiScaleValue: document.getElementById("ui-scale-value"),
+    soundVolumeSlider: document.getElementById("sound-volume-slider"),
+    soundVolumeValue: document.getElementById("sound-volume-value"),
+    settingsOpenBtn: document.getElementById("settings-open-btn"),
+    settingsModal: document.getElementById("settings-modal"),
+    settingsCloseBtn: document.getElementById("settings-close-btn"),
+    settingsCancelBtn: document.getElementById("settings-cancel-btn"),
+    settingsSaveBtn: document.getElementById("settings-save-btn"),
+    setScanPortsBtn: document.getElementById("set-scan-ports-btn"),
+    setIfmMode: document.getElementById("set-ifm-mode"),
+    setStageMode: document.getElementById("set-stage-mode"),
+    setEnvMode: document.getElementById("set-env-mode"),
+    setSerialPort: document.getElementById("set-serial-port"),
+    setBaudrate: document.getElementById("set-baudrate"),
+    setWutHost: document.getElementById("set-wut-host"),
+    setLaserSense: document.getElementById("set-laser-sense"),
+    setStepSign: document.getElementById("set-step-sign"),
+    setBeamScale: document.getElementById("set-beam-scale"),
+    setSoftMin: document.getElementById("set-soft-min"),
+    setSoftMax: document.getElementById("set-soft-max"),
+    settingsPathHint: document.getElementById("settings-path-hint"),
+
+    logPanel: document.getElementById("log-panel"),
+    logRefreshBtn: document.getElementById("log-refresh-btn"),
+    logConsole: document.getElementById("log-console"),
+  };
+
+  function getToken() {
+    return el.tokenInput.value.trim();
+  }
+
+  function showFeedback(message, isError) {
+    if (!message) {
+      el.feedbackBar.classList.add("hidden");
+      el.feedbackBar.textContent = "";
+      return;
+    }
+    el.feedbackBar.textContent = message;
+    el.feedbackBar.classList.toggle("is-error", Boolean(isError));
+    el.feedbackBar.classList.remove("hidden");
+  }
+
+  async function apiRequest(method, path, body) {
+    const token = getToken();
+    const headers = {};
+    if (token) {
+      headers["Authorization"] = "Bearer " + token;
+    }
+    const opts = { method: method, headers: headers, cache: "no-store" };
+    if (body !== undefined) {
+      headers["Content-Type"] = "application/json";
+      opts.body = JSON.stringify(body);
+    }
+    const response = await fetch(path, opts);
+    let data = null;
+    try {
+      data = await response.json();
+    } catch (_err) {
+      data = null;
+    }
+    if (!response.ok) {
+      const msg = (data && data.message) ? data.message : ("HTTP " + response.status);
+      const err = new Error(msg);
+      err.status = response.status;
+      throw err;
+    }
+    return data;
+  }
+
+  function setStatusPill(badgeEl, textEl, text, level, title) {
+    if (!badgeEl || !textEl) { return; }
+    textEl.textContent = text;
+    badgeEl.className = "badge status-pill badge-" + level;
+    if (title !== undefined) {
+      badgeEl.title = title;
+    }
+  }
+
+  function updateDeviceStatusBadges(status) {
+    if (!status) { return; }
+
+    // 1. Interferometer badge
+    const ifmModeLabel = hwInfo.ifmMode === "mock" ? "Mock" : "E1735A";
+    const ifmOk = status.ifm_connected !== false && Boolean(status.ifm);
+    if (!ifmOk) {
+      setStatusPill(
+        el.ifmStatusBadge,
+        el.ifmStatusText,
+        "Getrennt",
+        "danger",
+        "Interferometer (" + ifmModeLabel + "): Keine Kommunikation"
+      );
+    } else if (!status.ifm.is_beam_valid) {
+      setStatusPill(
+        el.ifmStatusBadge,
+        el.ifmStatusText,
+        "Strahl ungültig",
+        "warn",
+        "Interferometer (" + ifmModeLabel + "): Strahlstärke " + fmt(status.ifm.beam_strength_pct, 1) + " %"
+      );
+    } else {
+      const label = hwInfo.ifmMode === "mock" ? "Mock" : "Verbunden";
+      setStatusPill(
+        el.ifmStatusBadge,
+        el.ifmStatusText,
+        label,
+        "ok",
+        "Interferometer (" + ifmModeLabel + "): Strahl gültig (" + fmt(status.ifm.beam_strength_pct, 1) + " %)"
+      );
+    }
+
+    // 2. Motorschiebetisch badge
+    const stageModeLabel = hwInfo.stageMode === "mock" ? "Mock" : ("Phytron · " + hwInfo.serialPort);
+    const stageOk = status.stage_connected !== false && Boolean(status.stage);
+    if (!stageOk) {
+      setStatusPill(
+        el.stageStatusBadge,
+        el.stageStatusText,
+        "Getrennt",
+        "danger",
+        "Motorschiebetisch (" + stageModeLabel + "): Keine Kommunikation"
+      );
+    } else if (status.stage.limit_min_hit || status.stage.limit_max_hit) {
+      setStatusPill(
+        el.stageStatusBadge,
+        el.stageStatusText,
+        "Endschalter",
+        "danger",
+        "Motorschiebetisch (" + stageModeLabel + "): Hardware-Endschalter aktiv"
+      );
+    } else if (status.stage.fault_code && status.stage.fault_code !== 0) {
+      setStatusPill(
+        el.stageStatusBadge,
+        el.stageStatusText,
+        "Störung (" + status.stage.fault_code + ")",
+        "danger",
+        "Motorschiebetisch (" + stageModeLabel + "): Controller-Fehlercode " + status.stage.fault_code
+      );
+    } else if (status.stage.is_moving) {
+      setStatusPill(
+        el.stageStatusBadge,
+        el.stageStatusText,
+        "Fährt",
+        "warn",
+        "Motorschiebetisch (" + stageModeLabel + "): Position " + fmt(status.stage.position_mm, 2) + " mm"
+      );
+    } else {
+      const label = hwInfo.stageMode === "mock" ? "Mock" : "Bereit";
+      const homedTxt = status.stage.is_homed ? "referenziert" : "unreferenziert";
+      setStatusPill(
+        el.stageStatusBadge,
+        el.stageStatusText,
+        label,
+        "ok",
+        "Motorschiebetisch (" + stageModeLabel + "): Stillstand, " + homedTxt
+      );
+    }
+  }
+
+  function updateConnectionBanner() {
+    const disconnected = missedPolls >= MAX_MISSED_POLLS;
+    el.connWarningBanner.classList.toggle("hidden", !disconnected);
+    if (disconnected) {
+      setStatusPill(el.ifmStatusBadge, el.ifmStatusText, "Getrennt", "danger", "Keine Verbindung zur Bridge");
+      setStatusPill(el.stageStatusBadge, el.stageStatusText, "Getrennt", "danger", "Keine Verbindung zur Bridge");
+    }
+  }
+
+  function updateSeqStartAvailability() {
+    const isIdle = Boolean(
+      lastStatus &&
+      lastStatus.sequence_state === "IDLE" &&
+      (lastStatus.fault_state || "NONE") === "NONE"
+    );
+    const warmupDone = ifmDetected && warmupRemaining <= 0;
+    el.seqStartBtn.disabled = !(isIdle && warmupDone);
+  }
+
+  function renderWarmup() {
+    if (!ifmDetected) {
+      el.warmupDisplay.textContent = "Warte auf Interferometer…";
+      el.warmupDisplay.className = "mono";
+      updateSeqStartAvailability();
+      return;
+    }
+    const mins = Math.floor(warmupRemaining / 60);
+    const secs = warmupRemaining % 60;
+    const mm = String(mins).padStart(2, "0");
+    const ss = String(secs).padStart(2, "0");
+    if (warmupRemaining > 0) {
+      el.warmupDisplay.textContent = mm + ":" + ss + " (Aufwärmen…)";
+      el.warmupDisplay.className = "mono status-invalid";
+    } else {
+      el.warmupDisplay.textContent = "00:00 (Aufgewärmt – bereit)";
+      el.warmupDisplay.className = "mono status-ok";
+    }
+    updateSeqStartAvailability();
+  }
+
+  function startWarmupTimer() {
+    if (warmupTimerId !== null) {
+      return;
+    }
+    renderWarmup();
+    warmupTimerId = window.setInterval(function () {
+      if (warmupRemaining > 0) {
+        warmupRemaining -= 1;
+        renderWarmup();
+      } else {
+        window.clearInterval(warmupTimerId);
+        warmupTimerId = null;
+        renderWarmup();
+      }
+    }, 1000);
+  }
+
+  function resetWarmupTimer() {
+    if (warmupTimerId !== null) {
+      window.clearInterval(warmupTimerId);
+      warmupTimerId = null;
+    }
+    warmupRemaining = isMockMode ? WARMUP_SECONDS_MOCK : WARMUP_SECONDS_LIVE;
+    if (ifmDetected) {
+      startWarmupTimer();
+    } else {
+      renderWarmup();
+    }
+  }
+
+  function fmt(val, digits) {
+    if (val === null || val === undefined || Number.isNaN(Number(val))) {
+      return "–";
+    }
+    return Number(val).toFixed(digits);
+  }
+
+  function renderStepsTable(steps) {
+    if (!Array.isArray(steps) || steps.length === 0) {
+      el.stepsTbody.innerHTML = '<tr><td colspan="7" class="muted">Noch keine Schritte in diesem Lauf.</td></tr>';
+      return;
+    }
+    el.stepsTbody.innerHTML = "";
+    steps.forEach(function (step) {
+      const tr = document.createElement("tr");
+      const status = String(step.step_status || "");
+      const statusClass = status === "OK"
+        ? "status-ok"
+        : (status === "INVALID" ? "status-invalid" : "status-aborted");
+
+      const cells = [
+        step.step_idx,
+        fmt(step.nominal_pos_mm, 2),
+        fmt(step.ifm_pre_mm, 4),
+        fmt(step.ifm_post_mm, 4),
+        fmt(step.ifm_delta_drift_mm, 4),
+        step.scan_id || "–",
+      ];
+      cells.forEach(function (val) {
+        const td = document.createElement("td");
+        td.textContent = String(val);
+        tr.appendChild(td);
+      });
+      const statusTd = document.createElement("td");
+      statusTd.textContent = status;
+      statusTd.className = statusClass;
+      tr.appendChild(statusTd);
+      el.stepsTbody.appendChild(tr);
+    });
+  }
+
+  function renderManualTable(rows, csvPath) {
+    if (el.manualCsvPath) {
+      if (csvPath) {
+        const parts = String(csvPath).split(/[\\/]/);
+        el.manualCsvPath.textContent = parts[parts.length - 1];
+        el.manualCsvPath.title = csvPath;
+      } else {
+        el.manualCsvPath.textContent = "–";
+        el.manualCsvPath.title = "";
+      }
+    }
+    if (!el.manualTbody) {
+      return;
+    }
+    if (!Array.isArray(rows) || rows.length === 0) {
+      el.manualTbody.innerHTML = '<tr><td colspan="9" class="muted">Noch keine manuellen Messungen aufgenommen.</td></tr>';
+      return;
+    }
+    el.manualTbody.innerHTML = "";
+    rows.slice().reverse().forEach(function (m) {
+      const tr = document.createElement("tr");
+      const cells = [
+        m.point_idx,
+        m.label || "–",
+        fmt(m.stage_pos_mm, 3),
+        fmt(m.ifm_distance_mm, 4),
+        fmt(m.beam_strength_pct, 1),
+        fmt(m.temp_c, 2),
+        fmt(m.pressure_hpa, 2),
+        fmt(m.rh_pct, 1),
+        String(m.timestamp_utc || "").replace("T", " ").replace("Z", ""),
+      ];
+      cells.forEach(function (val) {
+        const td = document.createElement("td");
+        td.textContent = String(val);
+        tr.appendChild(td);
+      });
+      el.manualTbody.appendChild(tr);
+    });
+  }
+
+  function renderStatus(status) {
+    lastStatus = status;
+    const seqState = status.sequence_state || "UNKNOWN";
+    const faultState = status.fault_state || "NONE";
+    const isFault = seqState === "FAULT_LATCHED";
+    const isIdle = seqState === "IDLE" && faultState === "NONE";
+    const isActiveSeq = ["HOMING", "MOVING_TO_STEP", "SETTLING", "READY_FOR_TLS", "POST_SCAN_VERIFY"].includes(seqState);
+
+    el.seqState.textContent = seqState;
+    el.activeRun.textContent = status.active_run_id || "–";
+    el.stepProgress.textContent = String(status.current_step_idx || 0) + " / " + String(status.total_steps || 0);
+
+    el.faultBanner.classList.toggle("hidden", !isFault);
+    el.faultStateText.textContent = faultState;
+    el.faultDetailText.textContent = status.fault_detail || "";
+
+    if (status.stage) {
+      el.stagePos.textContent = fmt(status.stage.position_mm, 3) + " mm";
+      el.stageFlags.textContent = [
+        status.stage.is_homed ? "Homed" : "Unreferenziert",
+        status.stage.is_moving ? "Fährt" : "Stillstand",
+        (status.stage.limit_min_hit || status.stage.limit_max_hit) ? "ENDSCHALTER!" : "Endschalter OK",
+      ].join(" | ");
+    }
+
+    if (status.ifm) {
+      if (!ifmDetected) {
+        ifmDetected = true;
+        warmupRemaining = isMockMode ? WARMUP_SECONDS_MOCK : WARMUP_SECONDS_LIVE;
+        startWarmupTimer();
+      }
+      el.ifmDist.textContent = fmt(status.ifm.distance_mm, 4) + " mm";
+      const pct = Math.max(0, Math.min(100, Number(status.ifm.beam_strength_pct || 0)));
+      el.beamPct.textContent = fmt(pct, 1) + " %";
+      el.beamValid.textContent = status.ifm.is_beam_valid ? "Strahl gültig" : "STRAHL UNGÜLTIG";
+      el.beamBar.style.width = pct + "%";
+      el.beamBar.classList.toggle("low", !status.ifm.is_beam_valid || pct < 50);
+    }
+
+    if (status.env) {
+      el.envTemp.textContent = fmt(status.env.temp_c, 2);
+      el.envPress.textContent = fmt(status.env.pressure_hpa, 2);
+      el.envRh.textContent = fmt(status.env.rh_pct, 1);
+      el.envNair.textContent = fmt(status.env.n_air, 8);
+      const isWut = status.env.source_mode === "wut_webthermograph";
+      if (el.envSourceTag) {
+        if (isWut) {
+          el.envSourceTag.textContent = "W&T Auto (5 s)";
+          el.envSourceTag.className = "badge badge-ok";
+        } else if (status.env.source_mode === "mock") {
+          el.envSourceTag.textContent = "Mock";
+          el.envSourceTag.className = "badge badge-neutral";
+        } else {
+          el.envSourceTag.textContent = "Manuell";
+          el.envSourceTag.className = "badge badge-neutral";
+        }
+      }
+      if (el.envTempInput) {
+        el.envTempInput.disabled = isWut;
+        el.envTempInput.title = isWut
+          ? "Temperatur wird automatisch alle 5 s vom W&T Webthermograph abgerufen"
+          : "";
+        if (isWut && document.activeElement !== el.envTempInput) {
+          el.envTempInput.value = fmt(status.env.temp_c, 2);
+        }
+      }
+    }
+
+    document.querySelectorAll("[data-idle-only='1']").forEach(function (btn) {
+      btn.disabled = !isIdle;
+    });
+    updateSeqStartAvailability();
+    el.confirmScanBtn.disabled = seqState !== "READY_FOR_TLS";
+    el.retryStepBtn.disabled = !(seqState === "POST_SCAN_VERIFY" && status.awaiting_retry);
+    el.abortSeqBtn.disabled = !isActiveSeq;
+    el.resetSeqBtn.disabled = seqState !== "COMPLETED";
+
+    const showRetryBanner = seqState === "POST_SCAN_VERIFY" && Boolean(status.awaiting_retry);
+    el.retryNotice.classList.toggle("hidden", !showRetryBanner);
+    el.driftValueText.textContent = fmt(status.last_drift_mm, 4);
+
+    if (Array.isArray(status.soft_limits_mm) && status.soft_limits_mm.length >= 2 && el.moveTargetInput) {
+      el.moveTargetInput.min = String(Number(status.soft_limits_mm[0]));
+      el.moveTargetInput.max = String(Number(status.soft_limits_mm[1]));
+    }
+
+    renderStepsTable(status.recent_steps || []);
+    renderManualTable(status.manual_measurements || [], status.manual_csv_path || null);
+    renderProjects(status.projects || [], status.active_project_id || "Standard", isIdle);
+    renderProjectHistory(status.project_artifacts || null);
+    renderRailViz(status);
+    renderMeasurementChart(status);
+    updateDeviceStatusBadges(status);
+    handleAudioTransitions(seqState, faultState);
+    if (status.stage && !status.stage.is_moving) {
+      clearActiveDriveButtons();
+    }
+  }
+
+  // --- Sound cues (Web Audio API, no external audio assets) ---
+  let soundVolumePct = Number(localStorage.getItem("lk5_sound_volume") ?? "60");
+  if (!Number.isFinite(soundVolumePct) || soundVolumePct < 0 || soundVolumePct > 100) {
+    soundVolumePct = 60;
+  }
+  let prevSeqStateForAudio = null;
+  function playTone(freqHz, durationMs, delayMs) {
+    if (soundVolumePct <= 0) { return; }
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) { return; }
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = freqHz;
+      gain.gain.value = (soundVolumePct / 100) * 0.16;
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      const start = ctx.currentTime + (delayMs || 0) / 1000;
+      osc.start(start);
+      osc.stop(start + durationMs / 1000);
+      osc.onended = function () { ctx.close(); };
+    } catch (_err) {
+      // Audio playback blocked or unavailable
+    }
+  }
+
+  function handleAudioTransitions(seqState, faultState) {
+    if (prevSeqStateForAudio !== null && seqState !== prevSeqStateForAudio) {
+      if (seqState === "READY_FOR_TLS") {
+        playTone(880, 120, 0);
+        playTone(1174, 150, 150);
+      } else if (seqState === "FAULT_LATCHED" || faultState === "BEAM_LOST") {
+        playTone(320, 260, 0);
+        playTone(240, 320, 280);
+      }
+    }
+    prevSeqStateForAudio = seqState;
+  }
+
+  function clearActiveDriveButtons() {
+    [
+      el.driveLeftFastBtn,
+      el.driveLeftSlowBtn,
+      el.driveRightSlowBtn,
+      el.driveRightFastBtn,
+    ].forEach(function (btn) {
+      if (btn) { btn.classList.remove("is-active"); }
+    });
+  }
+
+  function setActiveDriveButton(activeBtn) {
+    clearActiveDriveButtons();
+    if (activeBtn) {
+      activeBtn.classList.add("is-active");
+    }
+  }
+
+  let lastHistoryKey = "";
+  function renderProjectHistory(artifacts) {
+    if (!artifacts || !el.projectHistorySummary || !el.projectHistoryList) {
+      return;
+    }
+    const runs = artifacts.runs || [];
+    const manual = artifacts.manual || [];
+    el.projectHistorySummary.textContent =
+      runs.length + " Messreihen · " + manual.length + " manuelle CSVs";
+
+    const key = JSON.stringify(artifacts);
+    if (key === lastHistoryKey) {
+      return;
+    }
+    lastHistoryKey = key;
+
+    if (runs.length === 0 && manual.length === 0) {
+      el.projectHistoryList.textContent = "Noch keine gespeicherten Dateien in diesem Projekt.";
+      return;
+    }
+    el.projectHistoryList.innerHTML = "";
+    runs.forEach(function (r) {
+      const div = document.createElement("div");
+      div.className = "history-item";
+      div.innerHTML = "<span>Messreihe: <strong>" + r.name + "</strong></span><span class='mono'>" + r.rows + " Schritte</span>";
+      el.projectHistoryList.appendChild(div);
+    });
+    manual.forEach(function (m) {
+      const div = document.createElement("div");
+      div.className = "history-item";
+      div.innerHTML = "<span>Manuell: <strong>" + m.name + "</strong></span><span class='mono'>" + m.rows + " Punkte</span>";
+      el.projectHistoryList.appendChild(div);
+    });
+  }
+
+  function incrementScanId(currentId) {
+    const m = String(currentId || "").match(/^(.*?)(\d+)$/);
+    if (!m) {
+      return currentId;
+    }
+    const prefix = m[1];
+    const numStr = m[2];
+    const nextNum = String(Number(numStr) + 1).padStart(numStr.length, "0");
+    return prefix + nextNum;
+  }
+
+  async function refreshLogs() {
+    if (!el.logConsole || !getToken()) {
+      return;
+    }
+    try {
+      const data = await apiRequest("GET", "/api/logs");
+      const lines = data.lines || [];
+      el.logConsole.textContent = lines.length > 0 ? lines.join("\n") : "Keine Log-Einträge vorhanden.";
+      el.logConsole.scrollTop = el.logConsole.scrollHeight;
+    } catch (err) {
+      el.logConsole.textContent = "Log-Abruf fehlgeschlagen: " + err.message;
+    }
+  }
+
+  async function loadSettingsIntoModal() {
+    try {
+      const data = await apiRequest("GET", "/api/settings");
+      const s = data.settings || {};
+      const ports = data.ports || [];
+
+      if (el.setIfmMode && s.interferometer_mode) { el.setIfmMode.value = s.interferometer_mode; }
+      if (el.setStageMode && s.stage_mode) { el.setStageMode.value = s.stage_mode; }
+      if (el.setEnvMode && s.env_mode) { el.setEnvMode.value = s.env_mode; }
+      if (el.setBaudrate && s.baudrate) { el.setBaudrate.value = s.baudrate; }
+      if (el.setWutHost && s.wut_host) { el.setWutHost.value = s.wut_host; }
+      if (el.setLaserSense && s.e1735a_laser_sense !== undefined) { el.setLaserSense.value = String(s.e1735a_laser_sense); }
+      if (el.setStepSign && s.phytron_step_sign !== undefined) { el.setStepSign.value = String(s.phytron_step_sign); }
+      if (el.setBeamScale && s.e1735a_beam_strength_scale !== undefined) { el.setBeamScale.value = s.e1735a_beam_strength_scale; }
+      if (Array.isArray(s.soft_limits_mm) && s.soft_limits_mm.length === 2) {
+        if (el.setSoftMin) { el.setSoftMin.value = s.soft_limits_mm[0]; }
+        if (el.setSoftMax) { el.setSoftMax.value = s.soft_limits_mm[1]; }
+      }
+      if (el.settingsPathHint && data.config_path) {
+        el.settingsPathHint.textContent = "Speichert in: " + data.config_path;
+      }
+
+      if (el.setSerialPort) {
+        const currentPort = String(s.serial_port || "COM1");
+        el.setSerialPort.innerHTML = "";
+        const seen = {};
+        ports.forEach(function (p) {
+          seen[p.device] = true;
+          const opt = document.createElement("option");
+          opt.value = p.device;
+          opt.textContent = p.device + " — " + p.description;
+          el.setSerialPort.appendChild(opt);
+        });
+        if (!seen[currentPort]) {
+          const opt = document.createElement("option");
+          opt.value = currentPort;
+          opt.textContent = currentPort + " (konfiguriert, nicht erkannt)";
+          el.setSerialPort.appendChild(opt);
+        }
+        el.setSerialPort.value = currentPort;
+      }
+    } catch (err) {
+      showFeedback("Einstellungen konnten nicht geladen werden: " + err.message, true);
+    }
+  }
+
+  let lastProjectsKey = "";
+  function renderProjects(projects, activeId, isIdle) {
+    if (!el.projectSelect) {
+      return;
+    }
+    const key = projects.map(function (p) { return p.project_id; }).join("|") + "::" + activeId;
+    if (key !== lastProjectsKey) {
+      lastProjectsKey = key;
+      el.projectSelect.innerHTML = "";
+      projects.forEach(function (p) {
+        const opt = document.createElement("option");
+        opt.value = p.project_id;
+        opt.textContent = p.name || p.project_id;
+        if (p.project_id === activeId) {
+          opt.selected = true;
+        }
+        el.projectSelect.appendChild(opt);
+      });
+    }
+    el.projectSelect.disabled = !isIdle;
+  }
+
+  function renderRailViz(status) {
+    if (!el.railVizSvg) {
+      return;
+    }
+    const softLimits = Array.isArray(status.soft_limits_mm) && status.soft_limits_mm.length >= 2
+      ? status.soft_limits_mm
+      : [0, 7800];
+    const minMm = Number(softLimits[0] || 0);
+    const maxMm = Math.max(minMm + 100, Number(softLimits[1] || 7800));
+    if (el.railVizSvg.parentElement) {
+      el.railVizSvg.parentElement.title =
+        "Live-Übersicht der Prüfstrecke (" + minMm.toFixed(0) + "–" + maxMm.toFixed(0) + " mm)";
+    }
+    const x0 = 58;
+    const x1 = 960;
+    const span = x1 - x0;
+    function mapX(mm) {
+      const clamped = Math.max(minMm, Math.min(maxMm, Number(mm || 0)));
+      return x0 + ((clamped - minMm) / (maxMm - minMm)) * span;
+    }
+
+    const posMm = status.stage ? Number(status.stage.position_mm || 0) : 0;
+    const beamOk = Boolean(status.ifm && status.ifm.is_beam_valid);
+    const carX = mapX(posMm);
+
+    let svg = "";
+    // Dynamic scale ticks every 1000 mm (or 2000 mm if span > 12 m) plus end limit
+    const stepMm = (maxMm - minMm) > 12000 ? 2000 : 1000;
+    const ticks = [minMm];
+    const firstTick = Math.ceil((minMm + 1) / stepMm) * stepMm;
+    for (let t = firstTick; t < maxMm; t += stepMm) {
+      if ((t - minMm) >= stepMm * 0.35 && (maxMm - t) >= stepMm * 0.35) {
+        ticks.push(t);
+      }
+    }
+    ticks.push(maxMm);
+    ticks.forEach(function (m) {
+      const tx = mapX(m);
+      const isWholeMeter = Math.abs((m / 1000) - Math.round(m / 1000)) < 0.01;
+      svg += '<line x1="' + tx.toFixed(1) + '" y1="62" x2="' + tx.toFixed(1) + '" y2="72" stroke="#64748b" stroke-width="1.5"/>';
+      svg += '<text x="' + tx.toFixed(1) + '" y="86" text-anchor="middle" font-size="11" fill="#94a3b8">' + (m / 1000).toFixed(isWholeMeter ? 0 : 1) + ' m</text>';
+    });
+
+    // Rail bar
+    svg += '<rect x="' + x0 + '" y="54" width="' + span + '" height="8" rx="4" fill="#334155"/>';
+
+    // Laser emitter head at left
+    svg += '<rect x="14" y="20" width="38" height="24" rx="5" fill="#475569" stroke="#94a3b8" stroke-width="1.5"/>';
+    svg += '<circle cx="52" cy="32" r="4" fill="' + (beamOk ? '#ef4444' : '#64748b') + '"/>';
+
+    // HeNe Laser beam to carriage
+    if (beamOk) {
+      svg += '<line x1="54" y1="32" x2="' + carX.toFixed(1) + '" y2="32" stroke="#ef4444" stroke-width="5" opacity="0.28"/>';
+      svg += '<line x1="54" y1="32" x2="' + carX.toFixed(1) + '" y2="32" stroke="#f87171" stroke-width="2"/>';
+    } else {
+      svg += '<line x1="54" y1="32" x2="' + carX.toFixed(1) + '" y2="32" stroke="#64748b" stroke-width="1.5" stroke-dasharray="5 5"/>';
+    }
+
+    // Manual measurement markers (sky blue)
+    (status.manual_measurements || []).forEach(function (m) {
+      const mx = mapX(m.stage_pos_mm);
+      svg += '<circle cx="' + mx.toFixed(1) + '" cy="58" r="4.5" fill="#38bdf8" stroke="#0f172a" stroke-width="1"/>';
+    });
+
+    // Sequence step markers (green OK, amber INVALID, red ABORTED)
+    (status.recent_steps || []).forEach(function (s) {
+      const sx = mapX(s.nominal_pos_mm);
+      const col = s.step_status === "OK" ? "#10b981" : (s.step_status === "INVALID" ? "#f59e0b" : "#ef4444");
+      svg += '<circle cx="' + sx.toFixed(1) + '" cy="58" r="5" fill="' + col + '" stroke="#0f172a" stroke-width="1.2"/>';
+    });
+
+    // Live carriage + retroreflector icon
+    svg += '<rect x="' + (carX - 16).toFixed(1) + '" y="42" width="32" height="14" rx="3" fill="#2563eb" stroke="#93c5fd" stroke-width="1.5"/>';
+    svg += '<polygon points="' + (carX - 7).toFixed(1) + ',32 ' + carX.toFixed(1) + ',22 ' + (carX + 7).toFixed(1) + ',32 ' + carX.toFixed(1) + ',42" fill="#bae6fd" stroke="#e0f2fe" stroke-width="1"/>';
+    svg += '<text x="' + carX.toFixed(1) + '" y="15" text-anchor="middle" font-size="11" font-weight="700" fill="#e2e8f0">' + posMm.toFixed(1) + ' mm</text>';
+
+    el.railVizSvg.innerHTML = svg;
+  }
+
+  function renderMeasurementChart(status) {
+    if (!el.chartVizSvg) {
+      return;
+    }
+    const seqSteps = (status.recent_steps || []).filter(function (s) {
+      return s.ifm_delta_drift_mm !== null && s.ifm_delta_drift_mm !== undefined;
+    });
+    const manualRows = status.manual_measurements || [];
+
+    const padL = 62, padR = 24, padT = 18, padB = 30;
+    const W = 1000, H = 180;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+
+    if (seqSteps.length > 0) {
+      if (el.chartTitle) {
+        el.chartTitle.textContent = "Messreihe – Pre/Post-Drift [µm] (Grenze ±20 µm)";
+      }
+      const ys = seqSteps.map(function (s) { return Number(s.ifm_delta_drift_mm) * 1000.0; });
+      const maxAbs = Math.max(25, ...ys.map(Math.abs));
+      const xs = seqSteps.map(function (s) { return Number(s.nominal_pos_mm || 0); });
+      const minX = Math.min(...xs);
+      const maxX = Math.max(minX + 1, ...xs);
+
+      const mapX = function (v) { return padL + ((v - minX) / (maxX - minX)) * plotW; };
+      const mapY = function (v) { return padT + plotH / 2 - (v / maxAbs) * (plotH / 2); };
+
+      let svg = '<line x1="' + padL + '" y1="' + mapY(0).toFixed(1) + '" x2="' + (W - padR) + '" y2="' + mapY(0).toFixed(1) + '" stroke="#64748b" stroke-width="1"/>';
+      // +/- 20 um limit lines
+      [20, -20].forEach(function (lim) {
+        const ly = mapY(lim).toFixed(1);
+        svg += '<line x1="' + padL + '" y1="' + ly + '" x2="' + (W - padR) + '" y2="' + ly + '" stroke="#f59e0b" stroke-width="1" stroke-dasharray="4 4"/>';
+        svg += '<text x="' + (padL - 6) + '" y="' + (Number(ly) + 4) + '" text-anchor="end" font-size="10" fill="#f59e0b">' + (lim > 0 ? '+20' : '-20') + ' µm</text>';
+      });
+      svg += '<text x="' + (padL - 6) + '" y="' + (mapY(0) + 4).toFixed(1) + '" text-anchor="end" font-size="10" fill="#94a3b8">0 µm</text>';
+
+      let poly = "";
+      seqSteps.forEach(function (s, idx) {
+        const px = mapX(xs[idx]);
+        const py = mapY(ys[idx]);
+        poly += px.toFixed(1) + "," + py.toFixed(1) + " ";
+      });
+      svg += '<polyline fill="none" stroke="#38bdf8" stroke-width="2" points="' + poly.trim() + '"/>';
+      seqSteps.forEach(function (s, idx) {
+        const px = mapX(xs[idx]);
+        const py = mapY(ys[idx]);
+        const col = s.step_status === "OK" ? "#10b981" : "#f59e0b";
+        svg += '<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="4.5" fill="' + col + '"/>';
+      });
+      svg += '<text x="' + padL + '" y="' + (H - 8) + '" font-size="10" fill="#94a3b8">' + minX.toFixed(0) + ' mm</text>';
+      svg += '<text x="' + (W - padR) + '" y="' + (H - 8) + '" text-anchor="end" font-size="10" fill="#94a3b8">' + maxX.toFixed(0) + ' mm</text>';
+      el.chartVizSvg.innerHTML = svg;
+      return;
+    }
+
+    if (manualRows.length > 0) {
+      if (el.chartTitle) {
+        el.chartTitle.textContent = "Manuelle Messungen – Δd_IFM [mm] über Messpunkt";
+      }
+      const ys = manualRows.map(function (m) { return Number(m.ifm_distance_mm || 0); });
+      const minY = Math.min(...ys);
+      const maxY = Math.max(minY + 0.001, ...ys);
+      const mapX = function (i) {
+        if (manualRows.length === 1) { return padL + plotW / 2; }
+        return padL + (i / (manualRows.length - 1)) * plotW;
+      };
+      const mapY = function (v) { return padT + plotH - ((v - minY) / (maxY - minY)) * plotH; };
+
+      let svg = '<line x1="' + padL + '" y1="' + (padT + plotH) + '" x2="' + (W - padR) + '" y2="' + (padT + plotH) + '" stroke="#475569" stroke-width="1"/>';
+      svg += '<text x="' + (padL - 6) + '" y="' + (padT + 4) + '" text-anchor="end" font-size="10" fill="#94a3b8">' + maxY.toFixed(2) + '</text>';
+      svg += '<text x="' + (padL - 6) + '" y="' + (padT + plotH + 3) + '" text-anchor="end" font-size="10" fill="#94a3b8">' + minY.toFixed(2) + '</text>';
+
+      let poly = "";
+      manualRows.forEach(function (m, i) {
+        poly += mapX(i).toFixed(1) + "," + mapY(ys[i]).toFixed(1) + " ";
+      });
+      if (manualRows.length > 1) {
+        svg += '<polyline fill="none" stroke="#38bdf8" stroke-width="2" points="' + poly.trim() + '"/>';
+      }
+      manualRows.forEach(function (m, i) {
+        const px = mapX(i);
+        const py = mapY(ys[i]);
+        svg += '<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="4.5" fill="#38bdf8"/>';
+        svg += '<text x="' + px.toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle" font-size="10" fill="#94a3b8">' + (m.label || m.point_idx) + '</text>';
+      });
+      el.chartVizSvg.innerHTML = svg;
+      return;
+    }
+
+    if (el.chartTitle) {
+      el.chartTitle.textContent = "Messwerte-Visualisierung";
+    }
+    el.chartVizSvg.innerHTML = '<text x="500" y="95" text-anchor="middle" font-size="13" fill="#64748b">Noch keine Messwerte vorhanden – manuelle Messung aufnehmen oder Messreihe starten.</text>';
+  }
+
+  async function pollHealth() {
+    try {
+      const health = await apiRequest("GET", "/api/health");
+      isMockMode = Boolean(health.mock_mode);
+      hwInfo.ifmMode = health.interferometer_mode || (isMockMode ? "mock" : "e1735a");
+      hwInfo.stageMode = health.stage_mode || (isMockMode ? "mock" : "phytron");
+      hwInfo.serialPort = health.serial_port || "COM1";
+      if (!ifmDetected) {
+        warmupRemaining = isMockMode ? WARMUP_SECONDS_MOCK : WARMUP_SECONDS_LIVE;
+      } else if (isMockMode && warmupRemaining > WARMUP_SECONDS_MOCK) {
+        warmupRemaining = WARMUP_SECONDS_MOCK;
+        renderWarmup();
+      }
+      if (lastStatus) {
+        updateDeviceStatusBadges(lastStatus);
+      }
+    } catch (_err) {
+      // Poll loop surfaces connection errors clearly.
+    }
+  }
+
+  async function pollStatus() {
+    const token = getToken();
+    if (!token) {
+      setStatusPill(el.ifmStatusBadge, el.ifmStatusText, "Token fehlt", "warn", "Session-Token erforderlich");
+      setStatusPill(el.stageStatusBadge, el.stageStatusText, "Token fehlt", "warn", "Session-Token erforderlich");
+      return;
+    }
+    try {
+      const status = await apiRequest("GET", "/api/status");
+      missedPolls = 0;
+      updateConnectionBanner();
+      renderStatus(status);
+    } catch (err) {
+      if (err.status === 401) {
+        missedPolls = 0;
+        updateConnectionBanner();
+        setStatusPill(el.ifmStatusBadge, el.ifmStatusText, "Token ungültig", "danger", "HTTP 401");
+        setStatusPill(el.stageStatusBadge, el.stageStatusText, "Token ungültig", "danger", "HTTP 401");
+        return;
+      }
+      missedPolls += 1;
+      updateConnectionBanner();
+    }
+  }
+
+  async function runAction(method, path, body, successMsg) {
+    try {
+      const res = await apiRequest(method, path, body);
+      renderStatus(res);
+      if (successMsg) {
+        showFeedback(successMsg, false);
+      } else {
+        showFeedback("", false);
+      }
+    } catch (err) {
+      showFeedback(err.message, true);
+    }
+  }
+
+  function parseStepsList() {
+    const raw = el.stepsInput.value.trim();
+    if (!raw) {
+      return [];
+    }
+    return raw.split(",").map(function (part) {
+      return Number(part.trim());
+    });
+  }
+
+  function isTextInputFocused() {
+    const active = document.activeElement;
+    if (!active) {
+      return false;
+    }
+    const tag = active.tagName ? active.tagName.toUpperCase() : "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+      return true;
+    }
+    return Boolean(active.isContentEditable);
+  }
+
+  // Event bindings
+  el.tokenSaveBtn.addEventListener("click", function () {
+    localStorage.setItem(TOKEN_STORAGE_KEY, getToken());
+    pollStatus();
+  });
+
+  el.estopBtn.addEventListener("click", function () {
+    runAction("POST", "/api/estop", { detail: "Web-UI NOT-HALT betätigt" }, "NOT-HALT ausgeführt.");
+  });
+
+  el.ackFaultBtn.addEventListener("click", function () {
+    runAction("POST", "/api/fault/acknowledge", {}, "Fehlersperre quittiert.");
+  });
+
+  el.zeroBtn.addEventListener("click", function () {
+    runAction("POST", "/api/interferometer/zero", {}, "Interferometer genullt.");
+  });
+
+  el.homeBtn.addEventListener("click", function () {
+    runAction("POST", "/api/stage/home", {}, "Referenzfahrt abgeschlossen.");
+  });
+
+  if (el.clearInitBtn) {
+    el.clearInitBtn.addEventListener("click", function () {
+      runAction("POST", "/api/stage/clear-initiator", {}, "Initiator-Fehler gelöscht (0CI).");
+    });
+  }
+
+  if (el.driveLeftFastBtn) {
+    el.driveLeftFastBtn.addEventListener("click", function () {
+      setActiveDriveButton(el.driveLeftFastBtn);
+      runAction("POST", "/api/stage/freerun", { direction: "-", fast: true }, "Fahrt schnell nach Links gestartet.");
+    });
+  }
+  if (el.driveLeftSlowBtn) {
+    el.driveLeftSlowBtn.addEventListener("click", function () {
+      setActiveDriveButton(el.driveLeftSlowBtn);
+      runAction("POST", "/api/stage/freerun", { direction: "-", fast: false }, "Fahrt langsam nach Links gestartet.");
+    });
+  }
+  if (el.driveStopBtn) {
+    el.driveStopBtn.addEventListener("click", function () {
+      clearActiveDriveButtons();
+      runAction("POST", "/api/stage/stop", {}, "Motor gestoppt.");
+    });
+  }
+  if (el.driveRightSlowBtn) {
+    el.driveRightSlowBtn.addEventListener("click", function () {
+      setActiveDriveButton(el.driveRightSlowBtn);
+      runAction("POST", "/api/stage/freerun", { direction: "+", fast: false }, "Fahrt langsam nach Rechts gestartet.");
+    });
+  }
+  if (el.driveRightFastBtn) {
+    el.driveRightFastBtn.addEventListener("click", function () {
+      setActiveDriveButton(el.driveRightFastBtn);
+      runAction("POST", "/api/stage/freerun", { direction: "+", fast: true }, "Fahrt schnell nach Rechts gestartet.");
+    });
+  }
+
+  if (el.envApplyBtn) {
+    el.envApplyBtn.addEventListener("click", function () {
+      runAction(
+        "POST",
+        "/api/environment",
+        {
+          temp_c: Number(el.envTempInput.value),
+          pressure_hpa: Number(el.envPressInput.value),
+          rh_pct: Number(el.envRhInput.value),
+        },
+        "Umgebungsdaten übernommen und an Interferometer gesendet."
+      );
+    });
+  }
+
+  el.moveBtn.addEventListener("click", function () {
+    runAction(
+      "POST",
+      "/api/stage/move",
+      {
+        target_mm: Number(el.moveTargetInput.value),
+        speed_mm_s: Number(el.speedInput.value),
+      },
+      "Manuelle Position angefahren."
+    );
+  });
+
+  el.jogMinusBtn.addEventListener("click", function () {
+    runAction(
+      "POST",
+      "/api/stage/jog",
+      {
+        delta_mm: -Math.abs(Number(el.jogStepInput.value)),
+        speed_mm_s: Number(el.speedInput.value),
+      },
+      "Jog − ausgeführt."
+    );
+  });
+
+  el.jogPlusBtn.addEventListener("click", function () {
+    runAction(
+      "POST",
+      "/api/stage/jog",
+      {
+        delta_mm: Math.abs(Number(el.jogStepInput.value)),
+        speed_mm_s: Number(el.speedInput.value),
+      },
+      "Jog + ausgeführt."
+    );
+  });
+
+  el.warmupResetBtn.addEventListener("click", resetWarmupTimer);
+
+  el.seqStartBtn.addEventListener("click", function () {
+    if (!ifmDetected || warmupRemaining > 0) {
+      showFeedback("Bitte warten, bis der 5519A Aufwärm-Timer abgelaufen ist.", true);
+      return;
+    }
+    const steps = parseStepsList();
+    runAction(
+      "POST",
+      "/api/sequence/start",
+      {
+        target_color: el.targetColorSelect.value,
+        target_id: el.targetIdInput.value.trim() || undefined,
+        operator: el.operatorInput.value.trim(),
+        calibration_ref_id: el.calibRefInput.value.trim() || undefined,
+        steps_mm: steps,
+        checklist_confirmed: true,
+      },
+      "Messreihe gestartet."
+    );
+  });
+
+  async function confirmCurrentScan() {
+    const scanId = el.scanIdInput.value.trim();
+    try {
+      const res = await apiRequest("POST", "/api/sequence/confirm-scan", { scan_id: scanId });
+      renderStatus(res);
+      showFeedback("Scan-ID '" + scanId + "' übermittelt, Post-Scan-Prüfung läuft.", false);
+      el.scanIdInput.value = incrementScanId(scanId);
+    } catch (err) {
+      showFeedback(err.message, true);
+    }
+  }
+
+  el.confirmScanBtn.addEventListener("click", confirmCurrentScan);
+  el.scanIdInput.addEventListener("keydown", function (event) {
+    if (event.key === "Enter" && !el.confirmScanBtn.disabled) {
+      event.preventDefault();
+      confirmCurrentScan();
+    }
+  });
+
+  el.retryStepBtn.addEventListener("click", function () {
+    runAction("POST", "/api/sequence/retry-step", {}, "Schrittwiederholung gestartet.");
+  });
+
+  el.abortSeqBtn.addEventListener("click", function () {
+    runAction("POST", "/api/sequence/abort", {}, "Messreihe abgebrochen.");
+  });
+
+  el.resetSeqBtn.addEventListener("click", function () {
+    runAction("POST", "/api/sequence/reset", {}, "Lauf abgeschlossen, System wieder in IDLE.");
+  });
+
+  if (el.manualMeasureBtn) {
+    el.manualMeasureBtn.addEventListener("click", function () {
+      const label = el.manualLabelInput ? el.manualLabelInput.value.trim() : "";
+      runAction("POST", "/api/manual/measure", { label: label }, "Manuelle Messung gespeichert.");
+      if (el.manualLabelInput) {
+        el.manualLabelInput.value = "";
+      }
+    });
+  }
+
+  if (el.manualResetBtn) {
+    el.manualResetBtn.addEventListener("click", function () {
+      runAction("POST", "/api/manual/reset", {}, "Manuelle Messliste zurückgesetzt (nächste Messung legt neue CSV an).");
+    });
+  }
+
+  if (el.manualLabelInput) {
+    el.manualLabelInput.addEventListener("keydown", function (event) {
+      if (event.key === "Enter" && el.manualMeasureBtn && !el.manualMeasureBtn.disabled) {
+        event.preventDefault();
+        el.manualMeasureBtn.click();
+      }
+    });
+  }
+
+  if (el.projectOpenFolderBtn) {
+    el.projectOpenFolderBtn.addEventListener("click", function () {
+      apiRequest("POST", "/api/projects/open-folder", {}).then(function (res) {
+        showFeedback("Ordner geöffnet: " + (res.path || ""), false);
+      }).catch(function (err) {
+        showFeedback(err.message, true);
+      });
+    });
+  }
+
+  if (el.uiScaleSlider) {
+    function applyUiScale(pct) {
+      const clamped = Math.max(80, Math.min(150, Number(pct) || 100));
+      document.documentElement.style.fontSize = ((clamped / 100) * 16).toFixed(2) + "px";
+      localStorage.setItem("lk5_ui_scale_pct", String(clamped));
+      el.uiScaleSlider.value = String(clamped);
+      if (el.uiScaleValue) {
+        el.uiScaleValue.textContent = clamped + " %";
+      }
+    }
+    applyUiScale(localStorage.getItem("lk5_ui_scale_pct") || "100");
+    el.uiScaleSlider.addEventListener("input", function () {
+      applyUiScale(el.uiScaleSlider.value);
+    });
+  }
+
+  if (el.soundVolumeSlider) {
+    function applySoundVolume(pct) {
+      const clamped = Math.max(0, Math.min(100, Number(pct)));
+      soundVolumePct = Number.isFinite(clamped) ? clamped : 60;
+      localStorage.setItem("lk5_sound_volume", String(soundVolumePct));
+      el.soundVolumeSlider.value = String(soundVolumePct);
+      if (el.soundVolumeValue) {
+        el.soundVolumeValue.textContent = soundVolumePct <= 0 ? "Aus" : (soundVolumePct + " %");
+      }
+    }
+    applySoundVolume(soundVolumePct);
+    el.soundVolumeSlider.addEventListener("input", function () {
+      applySoundVolume(el.soundVolumeSlider.value);
+    });
+    el.soundVolumeSlider.addEventListener("change", function () {
+      if (soundVolumePct > 0) {
+        playTone(880, 75, 0);
+      }
+    });
+  }
+
+  if (el.settingsOpenBtn && el.settingsModal) {
+    el.settingsOpenBtn.addEventListener("click", function () {
+      el.settingsModal.classList.remove("hidden");
+      loadSettingsIntoModal();
+    });
+  }
+  [el.settingsCloseBtn, el.settingsCancelBtn].forEach(function (btn) {
+    if (btn && el.settingsModal) {
+      btn.addEventListener("click", function () {
+        el.settingsModal.classList.add("hidden");
+      });
+    }
+  });
+  if (el.setScanPortsBtn) {
+    el.setScanPortsBtn.addEventListener("click", loadSettingsIntoModal);
+  }
+  if (el.settingsSaveBtn) {
+    el.settingsSaveBtn.addEventListener("click", async function () {
+      const payload = {
+        interferometer_mode: el.setIfmMode.value,
+        stage_mode: el.setStageMode.value,
+        env_mode: el.setEnvMode.value,
+        serial_port: el.setSerialPort.value,
+        baudrate: Number(el.setBaudrate.value),
+        wut_host: el.setWutHost.value.trim(),
+        e1735a_laser_sense: Number(el.setLaserSense.value),
+        phytron_step_sign: Number(el.setStepSign.value),
+        e1735a_beam_strength_scale: Number(el.setBeamScale.value),
+        soft_limits_mm: [Number(el.setSoftMin.value), Number(el.setSoftMax.value)],
+      };
+      try {
+        const res = await apiRequest("POST", "/api/settings", payload);
+        renderStatus(res);
+        pollHealth();
+        el.settingsModal.classList.add("hidden");
+        showFeedback("Einstellungen gespeichert und Hardware neu verbunden.", false);
+      } catch (err) {
+        showFeedback(err.message, true);
+      }
+    });
+  }
+
+  if (el.logPanel) {
+    el.logPanel.addEventListener("toggle", function () {
+      if (el.logPanel.open) { refreshLogs(); }
+    });
+    window.setInterval(function () {
+      if (el.logPanel.open) { refreshLogs(); }
+    }, 2000);
+  }
+  if (el.logRefreshBtn) {
+    el.logRefreshBtn.addEventListener("click", function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      refreshLogs();
+    });
+  }
+
+  if (el.projectNewToggleBtn && el.projectNewPopover) {
+    el.projectNewToggleBtn.addEventListener("click", function () {
+      el.projectNewPopover.classList.toggle("hidden");
+      if (!el.projectNewPopover.classList.contains("hidden") && el.projectNameInput) {
+        el.projectNameInput.focus();
+      }
+    });
+  }
+
+  if (el.projectCreateBtn) {
+    el.projectCreateBtn.addEventListener("click", function () {
+      const name = el.projectNameInput ? el.projectNameInput.value.trim() : "";
+      if (!name) {
+        showFeedback("Bitte einen Projektnamen eingeben.", true);
+        return;
+      }
+      runAction("POST", "/api/projects", { name: name }, "Projekt '" + name + "' angelegt und aktiviert.");
+      if (el.projectNameInput) {
+        el.projectNameInput.value = "";
+      }
+      if (el.projectNewPopover) {
+        el.projectNewPopover.classList.add("hidden");
+      }
+    });
+  }
+
+  if (el.projectNameInput) {
+    el.projectNameInput.addEventListener("keydown", function (event) {
+      if (event.key === "Enter" && el.projectCreateBtn && !el.projectCreateBtn.disabled) {
+        event.preventDefault();
+        el.projectCreateBtn.click();
+      }
+    });
+  }
+
+  if (el.projectSelect) {
+    el.projectSelect.addEventListener("change", function () {
+      const pid = el.projectSelect.value;
+      if (pid) {
+        runAction("POST", "/api/projects/select", { project_id: pid }, "Aktives Projekt gewechselt: " + pid);
+      }
+    });
+  }
+
+  // Keyboard shortcuts intentionally do NOT trigger ESTOP (Escape can be hit accidentally).
+
+  // Theme initialization (default: dark mode, controlled via Sun/Moon buttons in Settings)
+  const THEME_STORAGE_KEY = "lk5_control_theme";
+  const themeLightBtn = document.getElementById("theme-light-btn");
+  const themeDarkBtn = document.getElementById("theme-dark-btn");
+  function applyTheme(theme) {
+    const resolved = theme === "light" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", resolved);
+    localStorage.setItem(THEME_STORAGE_KEY, resolved);
+    if (themeLightBtn) {
+      themeLightBtn.classList.toggle("is-selected", resolved === "light");
+    }
+    if (themeDarkBtn) {
+      themeDarkBtn.classList.toggle("is-selected", resolved === "dark");
+    }
+  }
+  applyTheme(localStorage.getItem(THEME_STORAGE_KEY) || "dark");
+  if (themeLightBtn) {
+    themeLightBtn.addEventListener("click", function () { applyTheme("light"); });
+  }
+  if (themeDarkBtn) {
+    themeDarkBtn.addEventListener("click", function () { applyTheme("dark"); });
+  }
+
+  // Desktop app mode (?desktop=1): hide manual token input bar since token is injected internally
+  const urlParams = new URLSearchParams(window.location.search);
+  if (urlParams.get("desktop") === "1") {
+    const tokenBar = document.querySelector(".topbar-center");
+    if (tokenBar) {
+      tokenBar.classList.add("hidden");
+    }
+  }
+
+  // Initialization: accept local auto-open #token=... fragment, then clear URL hash
+  const hashMatch = window.location.hash.match(/^#token=([^&]+)$/);
+  if (hashMatch && hashMatch[1]) {
+    const hashToken = decodeURIComponent(hashMatch[1]).trim();
+    if (hashToken) {
+      el.tokenInput.value = hashToken;
+      localStorage.setItem(TOKEN_STORAGE_KEY, hashToken);
+    }
+    if (window.history && window.history.replaceState) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+  } else {
+    const savedToken = localStorage.getItem(TOKEN_STORAGE_KEY);
+    if (savedToken) {
+      el.tokenInput.value = savedToken;
+    }
+  }
+  renderWarmup();
+  pollHealth();
+  pollStatus();
+  window.setInterval(pollStatus, POLL_INTERVAL_MS);
+  void lastStatus;
+})();

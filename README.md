@@ -1,0 +1,72 @@
+# Vereinheitlichte Interferometer- & Motorsteuerung + TLS-Nahbereichsprüfstrecke
+
+Steuerungs-, Sicherheits- und Protokollierungs-Bridge (`ifm_bridge`) für das HeNe-Laserinterferometer (**HP/Agilent/Keysight 5519A** mit USB-Messmodul und Klimasensorik) und den motorisierten $8\,\text{m}$-Schiebemesstisch (**DeMag LKS V2**) sowie Dokumentation für die Lasertracker-Kalibrierung und TLS-Nahbereichsprüfstrecke.
+
+> Weiterführende Architektur- und Messspezifikation: [interferometer_stage_tls_test_track.md](docs/designs/interferometer_stage_tls_test_track.md)
+
+---
+
+## Projektstruktur & Team-Aufteilung (8 Kalenderwochen / ca. 5–6 Netto-Arbeitswochen)
+
+| Verantwortungsbereich | Kernaufgaben | Relevante Artefakte |
+| :--- | :--- | :--- |
+| **1. Hardware / REA** | Phase-0-Bestandsaufnahme, Win7-Image & Backup, USB/DLL-Inspektion (`OQ1`–`OQ3`), Wire-First-Mitschnitt & gezielte REA-Analyse von `DeMag LKS V2` | [phase0_inventory_checklist.md](docs/phase0_inventory_checklist.md), [wire_protocol_demag.md](docs/wire_protocol_demag.md) |
+| **2. Bridge / Web-UI** | `ifm_bridge` (HAL, Ciddor-1996-Brechungsindex, Lock-getrennter Controller, Synchron-HTTP-Server, nicht überschreibbare Ablage, Browser-UI) | `bridge/` |
+| **3. Mechanik / Lasertracker** | Abbe-minimierte Wechselhalterung (Holztafeln weiß, grau, grün, schwarz), Magnetnest-Netz, JAG3D-Ausgleichung, Stützstellen für Nicken/Gieren & Tafelebenen | `data/raw/tracker/`, `analysis/` (Checkpoint 2) |
+| **4. TLS-Kampagne / Auswertung** | Nahbereichsscans ($\ge d_{\min}$), CloudCompare-ROI-Zuschnitt (`XYZI`), Vergleichsrechnung & GUM-Unsicherheitsbudget ($k = 2$) | `data/raw/runs/`, `analysis/` (Checkpoint 2) |
+
+---
+
+## Verbindliches $8\,\text{m}$-Sicherheitsprotokoll
+
+1. **Primäre Sicherheitsinstanz:** Der physische **Hardware-Not-Aus** am Antrieb muss vor jeder Software-Fahrt getestet sein und während aller Fahrten in Griffweite bleiben.
+2. **Endschalter-Autonomie (`OQ3`):** Vor dem ersten automatisierten Fahrbefehl ist nachzuweisen, ob die Endschalter autonom im Motor-Controller greifen. Falls nicht: ausschließlich unter permanenter Sichtaufsicht fahren.
+3. **Verbindlicher Bahnmitte-Stopp-Test ($4{,}0\,\text{m}$):** Vor der ersten vollständigen $0\text{–}7{,}8\,\text{m}$-Sequenz muss der Software-STOP (`NOT-HALT` / `Esc`) in Bahnmitte ($\approx 4{,}0\,\text{m}$) bei ausreichend Bremsreserve verifiziert werden (Ziel-Auslösezeit $< 100\,\text{ms}$ ab HTTP-Eingang bis Abschluss des seriellen Schreibaufrufs).
+4. **Software-Soft-Limits & Reserve:** Der nutzbare Verfahrbereich ist auf **$0{,}0\text{–}7{,}8\,\text{m}$** (`soft_limits_mm: [0.0, 7800.0]`) begrenzt ($0{,}2\,\text{m}$ Reserve für Schlittenlänge und Endschalter-Anlauf).
+5. **Aufwärmzeit & Strahlverlust-Sperre:** Der 5519A-HeNe-Laser benötigt mindestens **$15\,\text{min}$ Aufwärmzeit** (Pre-Run-Checkliste). Jeder Strahlverlust während einer aktiven Messreihe rastet `FAULT_LATCHED` (`BEAM_LOST`) ein und stoppt den Antrieb sofort. In `IDLE` bleibt manuelles Freifahren (`Home` / `Jog` / `Move`) ohne Strahl möglich; Nullung und Sequenzstart sind ohne gültigen Strahl gesperrt.
+6. **Tastatur-Sicherheit:** `Esc` löst den Software-Stopp **nur** aus, wenn kein Eingabefeld (`<input>`, `<textarea>`, `<select>`) fokussiert ist. Die Leertaste (`Space`) ist **niemals** als globaler Stopp-Hotkey belegt.
+
+---
+
+## Schnellstart (`LK5 Control` / `bridge/`)
+
+### Standalone-Desktop-App (`LK5 Control`, 32-Bit x86 für Windows 11)
+
+Das fertige 32-Bit-Bundle liegt unter `bridge/dist/LK5_Control/` (`LK5Control.exe` inkl. `E1735A.DLL`, `E1735ACORE.DLL`, `config.json` und `Start_Mock.bat`) und wird bei Bedarf über `bridge/build_exe.ps1` neu gebaut:
+
+*   **Hardware-Betrieb (Pfad A – Win11-Laptop mit Adapterkabel):** `LK5Control.exe` direkt starten. Vorher in `bridge/dist/LK5_Control/config.json` prüfen, ob `serial_port` auf den tatsächlichen COM-Port des USB-RS232-Adapterkabels zeigt (im Geräte-Manager prüfen, häufig `COM3`/`COM4` statt `COM1`).
+*   **Mock-/Simulationstest:** `Start_Mock.bat` (oder `LK5Control.exe --mock`) starten.
+
+### Entwicklungs- & CLI-Start (`uv`)
+
+Voraussetzung auf Windows 11: installiertes [`uv`](https://docs.astral.sh/uv/).
+
+```bash
+cd bridge
+uv sync --extra dev
+uv run python -m ifm_bridge --config config.json --mock
+```
+
+Beim Start gibt die Bridge die gebundene URL (Standard: `http://127.0.0.1:8765/`) sowie einen zufälligen **Start-Session-Token** auf der Konsole aus:
+
+*   Web-UI im Browser öffnen und den Session-Token oben im Feld **Session-Token** eintragen (`Authorization: Bearer <token>` schützt `/api/status` und alle schreibenden `POST`-Endpunkte gegen unbefugte LAN-Zugriffe und CSRF).
+*   `GET /api/health` und die statische Web-UI sind ohne Token erreichbar; `/api/health` gibt keinen Token aus.
+
+### Linting & automatisierte Tests
+
+```bash
+cd bridge
+uv run ruff check src tests
+uv run pytest -v
+```
+
+`ruff` prüft mit `target-version = "py38"`, damit derselbe Code nach Phase 0 ohne Anpassung sowohl auf Windows 11 (`uv`, **Pfad A**) als auch auf Windows 7 (**Pfad B**, `Python 3.8` 32-Bit über Offline-`pip` + `pyserial`, Tests mit `pytest<8.4`) lauffähig bleibt.
+
+---
+
+## Labor-Workflow (Phase 0 bis Phase 4)
+
+1. **Phase 0 (Bestandsaufnahme):** Win7-System-Image sichern, [phase0_inventory_checklist.md](docs/phase0_inventory_checklist.md) abarbeiten, Win11-Treiber-/HVCI-Test durchführen und verbindlich zwischen **Pfad A (Win11-Host)** und **Pfad B (Win7-Bridge + Win11-Browser im Labor-LAN)** entscheiden.
+2. **Phase 1 (Protokoll & Mock-Abnahme):** COM-/USB-Mitschnitte und gezielte REA-Analyse von `DeMag LKS V2` in [wire_protocol_demag.md](docs/wire_protocol_demag.md) festhalten (Woche-2-Gate beachten).
+3. **Phase 2 (HIL & Lasertracker-Netz):** `< 1 µm`-Interferometer-Abgleich gegen die Original-Keysight-Anzeige an reproduzierbaren Relativfahrwegen; Lasertracker-Messung von Schiene, Stützstellen-Kippwinkeln (Nicken/Gieren), 6-DOF-TLS-Referenzkugeln und mittleren Tafelebenen inkl. Ausgleichung in **JAG3D** (HTML-Bericht + Kugelzentren `tls_spheres.csv`).
+4. **Phase 3 & 4 (TLS-Kampagne & Auswertung):** Halbautomatische Messreihen mit Pre-/Post-Scan-Protokollierung in nicht überschreibbaren Ordnern unter `data/raw/runs/<YYYYMMDD_HHMMSS>_<target_color>/` (`sequence.csv`, `metadata.json`). Freistellen der Zieltafel-Ausschnitte in **CloudCompare** als 4-spaltige XYZI-CSV (`X,Y,Z,Intensity`) für die nachgelagerte Geometrie- und GUM-Auswertung (`analysis/`).

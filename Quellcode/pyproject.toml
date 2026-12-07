@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ifm-bridge"
+version = "0.1.0"
+description = "Unified HP 5519A interferometer and DeMag LKS V2 linear stage hardware bridge"
+requires-python = ">=3.8"
+dependencies = [
+    "pyserial>=3.5",
+]
+
+[project.optional-dependencies]
+# Note: For Python 3.8 offline Windows 7 environments, pin pytest<8.4 when bundling wheels.
+dev = [
+    "pytest>=7.4",
+    "ruff>=0.4",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py38"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP"]
+# Keep typing.Dict / Optional / List / Tuple for explicit Python 3.8 runtime compatibility.
+ignore = ["UP006", "UP045"]

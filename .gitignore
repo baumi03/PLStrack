@@ -1,0 +1,22 @@
+# Win7 laboratory PC backup archive (~17.8 GB, kept locally only)
+win7-labor-pc/
+
+# Python virtual environments & build caches
+.venv/
+.venv-win32/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+Quellcode/build_win32/
+Quellcode/dist/
+
+# Runtime logs
+logs/
+LK5_Control/logs/
+*.log
+
+# OS / Editor
+.DS_Store
+Thumbs.db

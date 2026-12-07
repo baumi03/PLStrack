@@ -1,0 +1,1373 @@
+"""Safety controller, thread synchronization, and sequence state machine."""
+
+from __future__ import annotations
+
+import logging
+import math
+import threading
+import time
+from collections import deque
+from pathlib import Path
+from typing import Any, Deque, Dict, List, Optional
+
+from ifm_bridge.ciddor import apply_air_compensation, compute_refractive_index
+from ifm_bridge.hal import (
+    EnvironmentBackend,
+    EnvSample,
+    FaultState,
+    HardwareError,
+    InterferometerBackend,
+    InterferometerSample,
+    SequenceState,
+    StageBackend,
+    StageStatus,
+    utc_now_iso,
+)
+from ifm_bridge.storage import ManualMeasurementStorage, ProjectManager, RunStorage
+
+_LOGGER = logging.getLogger("ifm_bridge.controller")
+
+VALID_TARGET_COLORS = ("white", "grey", "green", "black")
+ACTIVE_SEQUENCE_STATES = {
+    SequenceState.HOMING,
+    SequenceState.MOVING_TO_STEP,
+    SequenceState.SETTLING,
+    SequenceState.READY_FOR_TLS,
+    SequenceState.POST_SCAN_VERIFY,
+}
+
+
+class ValidationError(ValueError):
+    """Raised on invalid input arguments or safety limit violations (HTTP 400)."""
+
+
+class StateConflictError(RuntimeError):
+    """Raised when an operation is invalid in the current controller state (HTTP 409)."""
+
+
+class HardwareIOError(RuntimeError):
+    """Raised when a hardware backend call fails (HTTP 503)."""
+
+
+class BridgeController:
+    """Thread-safe controller coordinating interferometer, environment, and stage backends."""
+
+    def __init__(
+        self,
+        config: Dict[str, Any],
+        ifm: InterferometerBackend,
+        env: EnvironmentBackend,
+        stage: StageBackend,
+    ) -> None:
+        self._config = dict(config)
+        self._ifm = ifm
+        self._env = env
+        self._stage = stage
+
+        # Strict lock separation: IFM I/O, stage serial I/O, and state lock never cross.
+        self._ifm_lock = threading.Lock()
+        self._stage_lock = threading.Lock()
+        self._state_lock = threading.Lock()
+
+        # Configuration parameters
+        soft_limits = self._config["soft_limits_mm"]
+        self._soft_min_mm = float(soft_limits[0])
+        self._soft_max_mm = float(soft_limits[1])
+        self._target_tolerance_mm = float(self._config.get("target_tolerance_mm", 0.25))
+        self._default_speed_mm_s = float(self._config.get("default_speed_mm_s", 100.0))
+        self._min_beam_strength_pct = float(self._config.get("min_beam_strength_pct", 50.0))
+        self._ifm_poll_hz = float(self._config.get("ifm_poll_hz", 20.0))
+        self._stage_poll_hz = float(self._config.get("stage_poll_hz", 10.0))
+        self._dll_returns_compensated_air = bool(
+            self._config.get("dll_returns_compensated_air", True)
+        )
+        self._tls_origin_to_stage_zero_mm = float(
+            self._config.get("tls_origin_to_stage_zero_mm", 2000.0)
+        )
+        self._min_tls_distance_mm = float(self._config.get("min_tls_distance_mm", 1500.0))
+        self._settle_window_size = max(1, int(self._config.get("settle_window_size", 10)))
+        self._settle_sigma_mm = float(self._config.get("settle_sigma_mm", 0.005))
+        self._settle_timeout_s = float(self._config.get("settle_timeout_s", 15.0))
+        self._move_timeout_s = float(self._config.get("move_timeout_s", 60.0))
+        self._max_drift_mm = float(self._config.get("max_drift_mm", 0.02))
+        self._sign_relative_to_tls = int(self._config.get("sign_relative_to_tls", 1))
+        self._abbe_offset_mm: Dict[str, float] = dict(
+            self._config.get("abbe_offset_mm", {"hy": 0.0, "hz": 0.0})
+        )
+
+        # Runtime state
+        self._sequence_state: SequenceState = SequenceState.IDLE
+        self._fault_state: FaultState = FaultState.NONE
+        self._fault_detail: str = ""
+        self._limit_acknowledged: bool = False
+        self._stage_fault_acknowledged_code: int = 0
+
+        self._latest_ifm: Optional[InterferometerSample] = None
+        self._latest_env: Optional[EnvSample] = None
+        self._latest_stage: Optional[StageStatus] = None
+        self._ifm_sample_seq: int = 0
+
+        # Active sequence state
+        self._run_storage: Optional[RunStorage] = None
+        self._active_target_id: Optional[str] = None
+        self._steps_mm: List[float] = []
+        self._current_step_idx: int = 0
+        self._state_entered_monotonic: float = time.monotonic()
+        self._homing_issued: bool = False
+        self._move_issued_for_step: Optional[int] = None
+
+        self._settle_window: Deque[float] = deque(maxlen=self._settle_window_size)
+        self._settle_last_seq: int = 0
+        self._post_window: Deque[float] = deque(maxlen=self._settle_window_size)
+        self._post_last_seq: int = 0
+
+        self._current_scan_id: Optional[str] = None
+        self._stage_reported_pos_mm: Optional[float] = None
+        self._ifm_pre_mm: Optional[float] = None
+        self._settle_sigma_measured_mm: Optional[float] = None
+        self._env_pre: Optional[EnvSample] = None
+        self._timestamp_pre_utc: Optional[str] = None
+        self._beam_strength_min_pct: Optional[float] = None
+        self._awaiting_retry: bool = False
+        self._last_drift_mm: Optional[float] = None
+        self._recent_steps: List[Dict[str, Any]] = []
+
+        # Project management (each project owns its own raw/runs & raw/manual tree)
+        self._project_manager = ProjectManager(Path(self._config["data_dir"]))
+        default_proj = self._project_manager.ensure_default_project()
+        self._active_project_id: str = str(default_proj["project_id"])
+
+        # Manual ad-hoc measurement session state
+        self._manual_storage: Optional[ManualMeasurementStorage] = None
+        self._manual_measurements: List[Dict[str, Any]] = []
+
+        # Background polling & state threads
+        self._ifm_connected: bool = False
+        self._stage_connected: bool = False
+        self._last_pushed_env: Optional[tuple] = None
+        self._stop_event = threading.Event()
+        self._threads: List[threading.Thread] = []
+        self._started = False
+
+    def start(self) -> None:
+        """Connect hardware backends and start background polling/sequence threads."""
+        if self._started:
+            return
+        try:
+            with self._ifm_lock:
+                self._ifm.connect()
+                initial_ifm, initial_env = self._read_ifm_and_env_locked()
+                update_env = getattr(self._ifm, "update_environment", None)
+                if callable(update_env):
+                    update_env(
+                        initial_env.temp_c,
+                        initial_env.pressure_hpa,
+                        initial_env.rh_pct,
+                    )
+                    initial_ifm, initial_env = self._read_ifm_and_env_locked()
+            with self._stage_lock:
+                self._stage.connect()
+                initial_stage = self._stage.read_status()
+        except HardwareError as exc:
+            raise HardwareIOError(str(exc)) from exc
+
+        with self._state_lock:
+            self._latest_ifm = initial_ifm
+            self._latest_env = initial_env
+            self._latest_stage = initial_stage
+            self._ifm_connected = True
+            self._stage_connected = True
+            self._ifm_sample_seq = 1
+
+        self._stop_event.clear()
+        self._threads = [
+            threading.Thread(
+                target=self._ifm_poll_loop,
+                name="ifm-poll",
+                daemon=True,
+            ),
+            threading.Thread(
+                target=self._stage_poll_loop,
+                name="stage-poll",
+                daemon=True,
+            ),
+            threading.Thread(
+                target=self._sequence_loop,
+                name="sequence-loop",
+                daemon=True,
+            ),
+        ]
+        for thread in self._threads:
+            thread.start()
+        self._started = True
+        _LOGGER.info(
+            "BridgeController started (ifm_hz=%.1f, stage_hz=%.1f)",
+            self._ifm_poll_hz,
+            self._stage_poll_hz,
+        )
+
+    def stop(self) -> None:
+        """Stop background threads cleanly and disconnect backends."""
+        if not self._started:
+            return
+        self._stop_event.set()
+        for thread in self._threads:
+            thread.join(timeout=1.5)
+        self._threads = []
+        self._started = False
+
+        try:
+            with self._stage_lock:
+                self._stage.emergency_stop()
+                self._stage.disconnect()
+        except Exception as exc:  # pragma: no cover - defensive shutdown
+            _LOGGER.warning("Error during stage shutdown: %s", exc)
+
+        try:
+            with self._ifm_lock:
+                self._ifm.disconnect()
+        except Exception as exc:  # pragma: no cover - defensive shutdown
+            _LOGGER.warning("Error during IFM shutdown: %s", exc)
+
+    # --- Internal polling & helpers ---
+
+    def _read_ifm_and_env_locked(self) -> tuple:
+        """Read IFM + env while holding ``self._ifm_lock`` and normalize n_air."""
+        env_sample = self._env.read_environment()
+        env_tuple = (env_sample.temp_c, env_sample.pressure_hpa, env_sample.rh_pct)
+        update_env = getattr(self._ifm, "update_environment", None)
+        if callable(update_env) and (
+            self._last_pushed_env is None
+            or any(abs(a - b) >= 0.005 for a, b in zip(env_tuple, self._last_pushed_env))
+        ):
+            update_env(env_sample.temp_c, env_sample.pressure_hpa, env_sample.rh_pct)
+            self._last_pushed_env = env_tuple
+
+        sample = self._ifm.read_sample()
+        n_air = (
+            env_sample.n_air
+            if env_sample.n_air is not None
+            else compute_refractive_index(
+                env_sample.temp_c,
+                env_sample.pressure_hpa,
+                env_sample.rh_pct,
+            )
+        )
+        normalized_env = EnvSample(
+            timestamp_utc=env_sample.timestamp_utc,
+            temp_c=env_sample.temp_c,
+            pressure_hpa=env_sample.pressure_hpa,
+            rh_pct=env_sample.rh_pct,
+            n_air=n_air,
+            source_mode=env_sample.source_mode,
+        )
+
+        if not sample.is_air_compensated and not self._dll_returns_compensated_air:
+            compensated_distance = apply_air_compensation(sample.distance_mm, n_air)
+            normalized_ifm = InterferometerSample(
+                timestamp_utc=sample.timestamp_utc,
+                raw_value=sample.raw_value,
+                distance_mm=compensated_distance,
+                beam_strength_pct=sample.beam_strength_pct,
+                is_beam_valid=sample.is_beam_valid,
+                error_flags=sample.error_flags,
+                is_air_compensated=True,
+            )
+        else:
+            normalized_ifm = sample
+
+        return normalized_ifm, normalized_env
+
+    def _active_data_dir(self) -> Path:
+        """Return storage base directory for the active project."""
+        if self._active_project_id == "Standard":
+            return Path(self._config["data_dir"])
+        return self._project_manager.get_project_dir(self._active_project_id)
+
+    def _is_beam_sample_ok(self, sample: InterferometerSample) -> bool:
+        """Check whether beam validity flag and minimum signal threshold are satisfied."""
+        return sample.is_beam_valid and sample.beam_strength_pct >= self._min_beam_strength_pct
+
+    def _build_aborted_row_locked(
+        self,
+        timestamp_post_utc: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Construct an ABORTED CSV row snapshot under ``_state_lock`` if a run is active."""
+        if self._run_storage is None:
+            return None
+        nominal = (
+            self._steps_mm[self._current_step_idx]
+            if 0 <= self._current_step_idx < len(self._steps_mm)
+            else None
+        )
+        stage_pos = (
+            self._stage_reported_pos_mm
+            if self._stage_reported_pos_mm is not None
+            else (self._latest_stage.position_mm if self._latest_stage is not None else None)
+        )
+        row: Dict[str, Any] = {
+            "step_idx": self._current_step_idx,
+            "run_id": self._run_storage.run_id,
+            "target_id": self._active_target_id or "",
+            "scan_id": self._current_scan_id or "",
+            "nominal_pos_mm": nominal,
+            "stage_reported_pos_mm": stage_pos,
+            "ifm_pre_mm": self._ifm_pre_mm,
+            "ifm_post_mm": None,
+            "ifm_delta_drift_mm": None,
+            "settle_sigma_mm": self._settle_sigma_measured_mm,
+            "temp_pre_c": self._env_pre.temp_c if self._env_pre is not None else None,
+            "pressure_pre_hpa": self._env_pre.pressure_hpa if self._env_pre is not None else None,
+            "rh_pre_pct": self._env_pre.rh_pct if self._env_pre is not None else None,
+            "n_air_pre": self._env_pre.n_air if self._env_pre is not None else None,
+            "temp_post_c": None,
+            "pressure_post_hpa": None,
+            "rh_post_pct": None,
+            "n_air_post": None,
+            "beam_strength_min_pct": self._beam_strength_min_pct,
+            "step_status": "ABORTED",
+            "timestamp_pre_utc": self._timestamp_pre_utc or "",
+            "timestamp_post_utc": timestamp_post_utc or utc_now_iso(),
+        }
+        return row
+
+    def _clear_active_run_locked(self) -> None:
+        """Reset per-run state fields (must be called under ``_state_lock``)."""
+        self._run_storage = None
+        self._active_target_id = None
+        self._steps_mm = []
+        self._current_step_idx = 0
+        self._homing_issued = False
+        self._move_issued_for_step = None
+        self._settle_window.clear()
+        self._post_window.clear()
+        self._current_scan_id = None
+        self._stage_reported_pos_mm = None
+        self._ifm_pre_mm = None
+        self._settle_sigma_measured_mm = None
+        self._env_pre = None
+        self._timestamp_pre_utc = None
+        self._beam_strength_min_pct = None
+        self._awaiting_retry = False
+        self._last_drift_mm = None
+
+    def _latch_fault(
+        self,
+        fault_state: FaultState,
+        detail: str,
+        stop_stage: bool = True,
+    ) -> None:
+        """Stop stage (if requested) and latch FAULT_LATCHED with optional ABORTED row."""
+        if stop_stage:
+            try:
+                with self._stage_lock:
+                    self._stage.emergency_stop()
+            except Exception as exc:
+                _LOGGER.error("Stage emergency_stop failed during fault latch: %s", exc)
+
+        aborted_row: Optional[Dict[str, Any]] = None
+        storage_ref: Optional[RunStorage] = None
+
+        with self._state_lock:
+            if self._sequence_state == SequenceState.FAULT_LATCHED:
+                # Preserve the original primary fault cause once latched.
+                return
+            was_active = self._sequence_state in ACTIVE_SEQUENCE_STATES
+            if was_active and self._run_storage is not None:
+                storage_ref = self._run_storage
+                aborted_row = self._build_aborted_row_locked()
+                if aborted_row is not None:
+                    self._recent_steps.append(aborted_row)
+                    self._recent_steps = self._recent_steps[-50:]
+
+            self._sequence_state = SequenceState.FAULT_LATCHED
+            self._fault_state = fault_state
+            self._fault_detail = detail
+            self._clear_active_run_locked()
+
+        if storage_ref is not None and aborted_row is not None:
+            storage_ref.append_step(aborted_row)
+        _LOGGER.error("Fault latched (%s): %s", fault_state.value, detail)
+
+    def _ifm_poll_loop(self) -> None:
+        interval = 1.0 / max(1.0, self._ifm_poll_hz)
+        while not self._stop_event.is_set():
+            started = time.monotonic()
+            try:
+                with self._ifm_lock:
+                    ifm_sample, env_sample = self._read_ifm_and_env_locked()
+            except Exception as exc:
+                with self._state_lock:
+                    self._ifm_connected = False
+                self._latch_fault(FaultState.COMM_ERROR, f"IFM/Env read failed: {exc}", True)
+                self._stop_event.wait(interval)
+                continue
+
+            beam_lost_in_active = False
+            with self._state_lock:
+                self._ifm_connected = True
+                self._latest_ifm = ifm_sample
+                self._latest_env = env_sample
+                self._ifm_sample_seq += 1
+
+                if self._sequence_state in (
+                    SequenceState.READY_FOR_TLS,
+                    SequenceState.POST_SCAN_VERIFY,
+                ):
+                    if self._beam_strength_min_pct is None:
+                        self._beam_strength_min_pct = ifm_sample.beam_strength_pct
+                    else:
+                        self._beam_strength_min_pct = min(
+                            self._beam_strength_min_pct, ifm_sample.beam_strength_pct
+                        )
+
+                if (
+                    self._sequence_state in ACTIVE_SEQUENCE_STATES
+                    and not self._is_beam_sample_ok(ifm_sample)
+                ):
+                    beam_lost_in_active = True
+
+            if beam_lost_in_active:
+                self._latch_fault(
+                    FaultState.BEAM_LOST,
+                    f"Laser beam invalid or weak ({ifm_sample.beam_strength_pct:.1f}%)",
+                    stop_stage=True,
+                )
+
+            elapsed = time.monotonic() - started
+            if elapsed < interval:
+                self._stop_event.wait(interval - elapsed)
+
+    def _stage_poll_loop(self) -> None:
+        interval = 1.0 / max(1.0, self._stage_poll_hz)
+        while not self._stop_event.is_set():
+            started = time.monotonic()
+            try:
+                with self._stage_lock:
+                    status = self._stage.read_status()
+            except Exception as exc:
+                with self._state_lock:
+                    self._stage_connected = False
+                self._latch_fault(FaultState.COMM_ERROR, f"Stage read failed: {exc}", False)
+                self._stop_event.wait(interval)
+                continue
+
+            with self._state_lock:
+                self._stage_connected = True
+                self._latest_stage = status
+
+            limit_active = status.limit_min_hit or status.limit_max_hit
+            if not limit_active:
+                with self._state_lock:
+                    self._limit_acknowledged = False
+            else:
+                with self._state_lock:
+                    already_ack = self._limit_acknowledged
+                if not already_ack:
+                    self._latch_fault(
+                        FaultState.LIMIT_HIT,
+                        f"Hardware limit switch active "
+                        f"(min={status.limit_min_hit}, max={status.limit_max_hit})",
+                        stop_stage=True,
+                    )
+            if status.fault_code == 0:
+                with self._state_lock:
+                    self._stage_fault_acknowledged_code = 0
+            elif not limit_active:
+                with self._state_lock:
+                    ack_code = self._stage_fault_acknowledged_code
+                if status.fault_code != ack_code:
+                    self._latch_fault(
+                        FaultState.COMM_ERROR,
+                        f"Stage controller fault code: {status.fault_code}",
+                        stop_stage=True,
+                    )
+
+            elapsed = time.monotonic() - started
+            if elapsed < interval:
+                self._stop_event.wait(interval - elapsed)
+
+    def _sequence_loop(self) -> None:
+        tick = min(0.02, 0.5 / max(1.0, self._ifm_poll_hz))
+        while not self._stop_event.is_set():
+            self._step_sequence_machine()
+            self._stop_event.wait(tick)
+
+    def _step_sequence_machine(self) -> None:
+        action: Optional[str] = None
+        target_mm: float = 0.0
+        post_row: Optional[Dict[str, Any]] = None
+        post_storage: Optional[RunStorage] = None
+
+        with self._state_lock:
+            state = self._sequence_state
+            if state not in ACTIVE_SEQUENCE_STATES:
+                return
+
+            now = time.monotonic()
+            stage = self._latest_stage
+            ifm = self._latest_ifm
+            env = self._latest_env
+            seq = self._ifm_sample_seq
+
+            if state == SequenceState.HOMING:
+                if now - self._state_entered_monotonic > self._move_timeout_s:
+                    action = "TIMEOUT_MOVE"
+                elif stage is not None and stage.is_homed and not stage.is_moving:
+                    action = "COMPLETE_HOMING"
+                    target_mm = self._steps_mm[0]
+
+            elif state == SequenceState.MOVING_TO_STEP:
+                target_mm = self._steps_mm[self._current_step_idx]
+                if now - self._state_entered_monotonic > self._move_timeout_s:
+                    action = "TIMEOUT_MOVE"
+                elif (
+                    stage is not None
+                    and not stage.is_moving
+                    and abs(stage.position_mm - target_mm) <= self._target_tolerance_mm
+                ):
+                    self._settle_window.clear()
+                    self._settle_last_seq = seq
+                    self._state_entered_monotonic = now
+                    self._sequence_state = SequenceState.SETTLING
+
+            elif state == SequenceState.SETTLING:
+                if now - self._state_entered_monotonic > self._settle_timeout_s:
+                    action = "TIMEOUT_SETTLE"
+                elif ifm is not None and env is not None and seq > self._settle_last_seq:
+                    self._settle_last_seq = seq
+                    self._settle_window.append(ifm.distance_mm)
+                    if len(self._settle_window) == self._settle_window_size:
+                        sigma = self._compute_sigma(self._settle_window)
+                        if sigma < self._settle_sigma_mm:
+                            self._ifm_pre_mm = sum(self._settle_window) / len(self._settle_window)
+                            self._settle_sigma_measured_mm = sigma
+                            self._env_pre = env
+                            self._timestamp_pre_utc = utc_now_iso()
+                            self._beam_strength_min_pct = ifm.beam_strength_pct
+                            self._stage_reported_pos_mm = (
+                                stage.position_mm if stage is not None else None
+                            )
+                            self._state_entered_monotonic = now
+                            self._sequence_state = SequenceState.READY_FOR_TLS
+
+            elif state == SequenceState.POST_SCAN_VERIFY and not self._awaiting_retry:
+                if now - self._state_entered_monotonic > self._settle_timeout_s:
+                    action = "TIMEOUT_SETTLE"
+                elif ifm is not None and env is not None and seq > self._post_last_seq:
+                    self._post_last_seq = seq
+                    self._post_window.append(ifm.distance_mm)
+                    if len(self._post_window) == self._settle_window_size:
+                        ifm_post_mm = sum(self._post_window) / len(self._post_window)
+                        ifm_pre_mm = (
+                            self._ifm_pre_mm if self._ifm_pre_mm is not None else ifm_post_mm
+                        )
+                        drift_mm = ifm_post_mm - ifm_pre_mm
+                        beam_min = (
+                            self._beam_strength_min_pct
+                            if self._beam_strength_min_pct is not None
+                            else ifm.beam_strength_pct
+                        )
+                        is_invalid = abs(drift_mm) > self._max_drift_mm
+                        post_storage = self._run_storage
+                        post_row = {
+                            "step_idx": self._current_step_idx,
+                            "run_id": self._run_storage.run_id if self._run_storage else "",
+                            "target_id": self._active_target_id or "",
+                            "scan_id": self._current_scan_id or "",
+                            "nominal_pos_mm": self._steps_mm[self._current_step_idx],
+                            "stage_reported_pos_mm": (
+                                self._stage_reported_pos_mm
+                                if self._stage_reported_pos_mm is not None
+                                else (stage.position_mm if stage is not None else None)
+                            ),
+                            "ifm_pre_mm": ifm_pre_mm,
+                            "ifm_post_mm": ifm_post_mm,
+                            "ifm_delta_drift_mm": drift_mm,
+                            "settle_sigma_mm": self._settle_sigma_measured_mm,
+                            "temp_pre_c": self._env_pre.temp_c if self._env_pre else None,
+                            "pressure_pre_hpa": (
+                                self._env_pre.pressure_hpa if self._env_pre else None
+                            ),
+                            "rh_pre_pct": self._env_pre.rh_pct if self._env_pre else None,
+                            "n_air_pre": self._env_pre.n_air if self._env_pre else None,
+                            "temp_post_c": env.temp_c,
+                            "pressure_post_hpa": env.pressure_hpa,
+                            "rh_post_pct": env.rh_pct,
+                            "n_air_post": env.n_air,
+                            "beam_strength_min_pct": beam_min,
+                            "step_status": "INVALID" if is_invalid else "OK",
+                            "timestamp_pre_utc": self._timestamp_pre_utc or "",
+                            "timestamp_post_utc": utc_now_iso(),
+                        }
+                        self._recent_steps.append(post_row)
+                        self._recent_steps = self._recent_steps[-50:]
+                        self._last_drift_mm = drift_mm
+
+                        if is_invalid:
+                            self._awaiting_retry = True
+                        else:
+                            self._current_step_idx += 1
+                            self._current_scan_id = None
+                            self._ifm_pre_mm = None
+                            self._settle_sigma_measured_mm = None
+                            self._env_pre = None
+                            self._timestamp_pre_utc = None
+                            self._beam_strength_min_pct = None
+                            self._stage_reported_pos_mm = None
+                            if self._current_step_idx < len(self._steps_mm):
+                                self._sequence_state = SequenceState.MOVING_TO_STEP
+                                self._state_entered_monotonic = now
+                                target_mm = self._steps_mm[self._current_step_idx]
+                                action = "MOVE_NEXT"
+                            else:
+                                self._sequence_state = SequenceState.COMPLETED
+                                self._state_entered_monotonic = now
+
+        # Perform external storage/hardware actions outside _state_lock
+        if post_storage is not None and post_row is not None:
+            post_storage.append_step(post_row)
+
+        if action == "TIMEOUT_MOVE":
+            self._latch_fault(
+                FaultState.WATCHDOG_TIMEOUT,
+                f"Stage move exceeded move_timeout_s ({self._move_timeout_s:.1f} s)",
+                stop_stage=True,
+            )
+        elif action == "TIMEOUT_SETTLE":
+            self._latch_fault(
+                FaultState.WATCHDOG_TIMEOUT,
+                f"IFM settling exceeded settle_timeout_s ({self._settle_timeout_s:.1f} s)",
+                stop_stage=True,
+            )
+        elif action == "COMPLETE_HOMING":
+            self._complete_homing_and_move_first(target_mm)
+        elif action == "MOVE_NEXT":
+            self._issue_stage_move(target_mm)
+
+    @staticmethod
+    def _compute_sigma(values: Deque[float]) -> float:
+        """Compute sample standard deviation (returns 0.0 for single-sample windows)."""
+        import statistics
+
+        if len(values) < 2:
+            return 0.0
+        return float(statistics.stdev(values))
+
+    def _complete_homing_and_move_first(self, first_target_mm: float) -> None:
+        beam_ok = True
+        try:
+            with self._ifm_lock:
+                sample, env_sample = self._read_ifm_and_env_locked()
+                if not self._is_beam_sample_ok(sample):
+                    beam_ok = False
+                else:
+                    self._ifm.zero()
+                    sample, env_sample = self._read_ifm_and_env_locked()
+        except Exception as exc:
+            self._latch_fault(
+                FaultState.COMM_ERROR,
+                f"Failed zeroing IFM after homing: {exc}",
+                True,
+            )
+            return
+
+        if not beam_ok:
+            self._latch_fault(
+                FaultState.BEAM_LOST,
+                "Laser beam lost prior to post-homing interferometer zeroing",
+                stop_stage=True,
+            )
+            return
+
+        with self._state_lock:
+            if self._sequence_state != SequenceState.HOMING:
+                return
+            self._latest_ifm = sample
+            self._latest_env = env_sample
+            self._ifm_sample_seq += 1
+            self._settle_window.clear()
+            self._settle_last_seq = self._ifm_sample_seq
+            self._sequence_state = SequenceState.MOVING_TO_STEP
+            self._state_entered_monotonic = time.monotonic()
+
+        self._issue_stage_move(first_target_mm)
+
+    def _issue_stage_move(self, target_mm: float) -> None:
+        try:
+            with self._stage_lock:
+                self._stage.move_absolute(target_mm, self._default_speed_mm_s)
+                stage_status = self._stage.read_status()
+        except Exception as exc:
+            self._latch_fault(FaultState.COMM_ERROR, f"Stage move_absolute failed: {exc}", True)
+            return
+
+        with self._state_lock:
+            self._latest_stage = stage_status
+
+    # --- Public command API ---
+
+    def get_status(self) -> Dict[str, Any]:
+        """Return thread-safe snapshot of controller, telemetry, and recent step records."""
+        with self._state_lock:
+            return {
+                "sequence_state": self._sequence_state.value,
+                "fault_state": self._fault_state.value,
+                "fault_detail": self._fault_detail,
+                "active_run_id": self._run_storage.run_id if self._run_storage else None,
+                "current_step_idx": self._current_step_idx,
+                "total_steps": len(self._steps_mm),
+                "current_target_mm": (
+                    self._steps_mm[self._current_step_idx]
+                    if 0 <= self._current_step_idx < len(self._steps_mm)
+                    else None
+                ),
+                "awaiting_retry": self._awaiting_retry,
+                "last_drift_mm": self._last_drift_mm,
+                "ifm_connected": self._ifm_connected,
+                "stage_connected": self._stage_connected,
+                "soft_limits_mm": [self._soft_min_mm, self._soft_max_mm],
+                "ifm": self._latest_ifm.to_dict() if self._latest_ifm is not None else None,
+                "env": self._latest_env.to_dict() if self._latest_env is not None else None,
+                "stage": self._latest_stage.to_dict() if self._latest_stage is not None else None,
+                "recent_steps": list(self._recent_steps),
+                "manual_measurements": list(self._manual_measurements),
+                "manual_csv_path": (
+                    str(self._manual_storage.csv_path) if self._manual_storage else None
+                ),
+                "active_project_id": self._active_project_id,
+                "active_project_path": str(self._active_data_dir()),
+                "projects": self._project_manager.list_projects(),
+                "project_artifacts": self._project_manager.list_artifacts(self._active_data_dir()),
+            }
+
+    def emergency_stop(self, detail: str = "Operator ESTOP triggered") -> Dict[str, Any]:
+        """Priority software STOP bypassing IFM lock and latching ESTOP_TRIGGERED."""
+        try:
+            with self._stage_lock:
+                self._stage.emergency_stop()
+                stage_status = self._stage.read_status()
+        except Exception as exc:
+            _LOGGER.error("Stage emergency_stop error: %s", exc)
+            stage_status = None
+
+        aborted_row: Optional[Dict[str, Any]] = None
+        storage_ref: Optional[RunStorage] = None
+
+        with self._state_lock:
+            if stage_status is not None:
+                self._latest_stage = stage_status
+            if self._sequence_state in ACTIVE_SEQUENCE_STATES and self._run_storage is not None:
+                storage_ref = self._run_storage
+                aborted_row = self._build_aborted_row_locked()
+                if aborted_row is not None:
+                    self._recent_steps.append(aborted_row)
+                    self._recent_steps = self._recent_steps[-50:]
+            self._sequence_state = SequenceState.FAULT_LATCHED
+            self._fault_state = FaultState.ESTOP_TRIGGERED
+            self._fault_detail = detail
+            self._clear_active_run_locked()
+
+        if storage_ref is not None and aborted_row is not None:
+            storage_ref.append_step(aborted_row)
+
+        _LOGGER.warning("ESTOP executed: %s", detail)
+        return self.get_status()
+
+    def acknowledge_fault(self) -> Dict[str, Any]:
+        """Clear FAULT_LATCHED and return controller to IDLE (and clear Phytron initiator/status)."""
+        with self._state_lock:
+            if self._sequence_state != SequenceState.FAULT_LATCHED:
+                raise StateConflictError("No latched fault to acknowledge")
+            was_limit_fault = self._fault_state == FaultState.LIMIT_HIT
+            latest_fault_code = (
+                self._latest_stage.fault_code if self._latest_stage is not None else 0
+            )
+            self._sequence_state = SequenceState.IDLE
+            self._fault_state = FaultState.NONE
+            self._fault_detail = ""
+            if was_limit_fault:
+                self._limit_acknowledged = True
+            if latest_fault_code != 0:
+                self._stage_fault_acknowledged_code = latest_fault_code
+            self._clear_active_run_locked()
+
+        if (was_limit_fault or latest_fault_code != 0) and hasattr(self._stage, "clear_initiator"):
+            try:
+                with self._stage_lock:
+                    self._stage.clear_initiator()  # type: ignore[attr-defined]
+            except Exception as exc:
+                _LOGGER.warning("clear_initiator() during fault acknowledge failed: %s", exc)
+
+        return self.get_status()
+
+    def zero_interferometer(self) -> Dict[str, Any]:
+        """Zero the interferometer in IDLE; latches BEAM_LOST if beam is currently invalid."""
+        with self._state_lock:
+            if self._sequence_state != SequenceState.IDLE or self._fault_state != FaultState.NONE:
+                raise StateConflictError(
+                    f"Cannot zero interferometer in state {self._sequence_state.value}"
+                )
+
+        beam_lost = False
+        try:
+            with self._ifm_lock:
+                sample, env_sample = self._read_ifm_and_env_locked()
+                # Allow zeroing (E1735A_ResetDevice) when beam strength is back above
+                # threshold even if the card still holds a latched beam-loss error code.
+                can_zero = sample.beam_strength_pct >= self._min_beam_strength_pct and (
+                    sample.is_beam_valid or sample.error_flags != 0
+                )
+                if not can_zero:
+                    beam_lost = True
+                else:
+                    self._ifm.zero()
+                    sample, env_sample = self._read_ifm_and_env_locked()
+        except HardwareError as exc:
+            self._latch_fault(FaultState.COMM_ERROR, f"IFM zero failed: {exc}", stop_stage=False)
+            raise HardwareIOError(str(exc)) from exc
+
+        if beam_lost:
+            with self._state_lock:
+                self._latest_ifm = sample
+                self._latest_env = env_sample
+                self._ifm_sample_seq += 1
+            self._latch_fault(
+                FaultState.BEAM_LOST,
+                "Cannot zero interferometer: beam invalid or below threshold",
+                stop_stage=False,
+            )
+            raise StateConflictError(
+                "Interferometer zero blocked: beam lost (FAULT_LATCHED)"
+            )
+
+        with self._state_lock:
+            self._latest_ifm = sample
+            self._latest_env = env_sample
+            self._ifm_sample_seq += 1
+        return self.get_status()
+
+    def home_stage(self) -> Dict[str, Any]:
+        """Execute manual stage homing in IDLE (allowed even if laser beam is interrupted)."""
+        with self._state_lock:
+            if self._sequence_state != SequenceState.IDLE or self._fault_state != FaultState.NONE:
+                raise StateConflictError(
+                    f"Cannot home stage in state {self._sequence_state.value}"
+                )
+
+        try:
+            with self._stage_lock:
+                self._stage.home()
+                stage_status = self._stage.read_status()
+        except HardwareError as exc:
+            self._latch_fault(FaultState.COMM_ERROR, f"Stage home failed: {exc}", stop_stage=False)
+            raise HardwareIOError(str(exc)) from exc
+
+        with self._state_lock:
+            self._latest_stage = stage_status
+        return self.get_status()
+
+    def move_stage(
+        self,
+        target_mm: float,
+        speed_mm_s: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Move stage manually to target_mm inside soft_limits_mm (allowed without beam)."""
+        target = self._validate_finite_float(target_mm, "target_mm")
+        speed = self._validate_speed(speed_mm_s)
+        self._validate_soft_limit(target)
+
+        with self._state_lock:
+            if self._sequence_state != SequenceState.IDLE or self._fault_state != FaultState.NONE:
+                raise StateConflictError(
+                    f"Cannot move stage manually in state {self._sequence_state.value}"
+                )
+
+        try:
+            with self._stage_lock:
+                self._stage.move_absolute(target, speed)
+                stage_status = self._stage.read_status()
+        except HardwareError as exc:
+            self._latch_fault(FaultState.COMM_ERROR, f"Stage move failed: {exc}", stop_stage=False)
+            raise HardwareIOError(str(exc)) from exc
+
+        with self._state_lock:
+            self._latest_stage = stage_status
+        return self.get_status()
+
+    def jog_stage(
+        self,
+        delta_mm: float,
+        speed_mm_s: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Jog stage manually by delta_mm inside soft_limits_mm (allowed without beam)."""
+        delta = self._validate_finite_float(delta_mm, "delta_mm")
+        speed = self._validate_speed(speed_mm_s)
+
+        with self._state_lock:
+            if self._sequence_state != SequenceState.IDLE or self._fault_state != FaultState.NONE:
+                raise StateConflictError(
+                    f"Cannot jog stage manually in state {self._sequence_state.value}"
+                )
+
+        try:
+            with self._stage_lock:
+                current_status = self._stage.read_status()
+                projected_target = current_status.position_mm + delta
+                self._validate_soft_limit(projected_target)
+                self._stage.jog(delta, speed)
+                stage_status = self._stage.read_status()
+        except ValidationError:
+            raise
+        except HardwareError as exc:
+            self._latch_fault(FaultState.COMM_ERROR, f"Stage jog failed: {exc}", stop_stage=False)
+            raise HardwareIOError(str(exc)) from exc
+
+        with self._state_lock:
+            self._latest_stage = stage_status
+        return self.get_status()
+
+    def start_sequence(
+        self,
+        target_color: str,
+        operator: str,
+        checklist_confirmed: bool,
+        target_id: Optional[str] = None,
+        calibration_ref_id: Optional[str] = None,
+        steps_mm: Optional[List[float]] = None,
+    ) -> Dict[str, Any]:
+        """Validate safety checklist & limits, create non-overwritable run, and start HOMING."""
+        if checklist_confirmed is not True:
+            raise ValidationError("Pre-run safety checklist must be explicitly confirmed")
+        if not isinstance(target_color, str) or target_color not in VALID_TARGET_COLORS:
+            raise ValidationError(
+                f"target_color must be one of {VALID_TARGET_COLORS}, got {target_color!r}"
+            )
+        if not isinstance(operator, str) or not operator.strip():
+            raise ValidationError("operator must be a non-empty string")
+
+        raw_steps = steps_mm if steps_mm is not None else list(self._config["default_steps_mm"])
+        if not isinstance(raw_steps, list) or len(raw_steps) == 0:
+            raise ValidationError("steps_mm must be a non-empty list of target positions in mm")
+
+        validated_steps: List[float] = []
+        for idx, val in enumerate(raw_steps):
+            step_val = self._validate_finite_float(val, f"steps_mm[{idx}]")
+            self._validate_soft_limit(step_val)
+            tls_dist = self._tls_origin_to_stage_zero_mm + step_val
+            if tls_dist < self._min_tls_distance_mm:
+                raise ValidationError(
+                    f"Step {step_val} mm yields TLS distance {tls_dist} mm < "
+                    f"min_tls_distance_mm ({self._min_tls_distance_mm} mm)"
+                )
+            validated_steps.append(step_val)
+
+        with self._state_lock:
+            if self._sequence_state != SequenceState.IDLE or self._fault_state != FaultState.NONE:
+                raise StateConflictError(
+                    f"Cannot start sequence in state {self._sequence_state.value}"
+                )
+
+        try:
+            with self._ifm_lock:
+                sample, env_sample = self._read_ifm_and_env_locked()
+        except HardwareError as exc:
+            raise HardwareIOError(str(exc)) from exc
+
+        with self._state_lock:
+            self._latest_ifm = sample
+            self._latest_env = env_sample
+            self._ifm_sample_seq += 1
+
+        if not self._is_beam_sample_ok(sample):
+            raise StateConflictError(
+                "Cannot start measurement sequence: interferometer beam is invalid or too weak"
+            )
+
+        try:
+            storage = RunStorage.create_run(
+                data_dir=self._active_data_dir(),
+                os_path=str(self._config.get("os_path", "mock")),
+                target_color=target_color,
+                operator=operator,
+                sign_relative_to_tls=self._sign_relative_to_tls,
+                abbe_offset_mm=self._abbe_offset_mm,
+                target_id=target_id,
+                calibration_ref_id=calibration_ref_id,
+            )
+        except FileExistsError as exc:
+            raise StateConflictError(f"Run directory already exists: {exc}") from exc
+
+        resolved_target_id = (
+            target_id.strip() if isinstance(target_id, str) and target_id.strip() else target_color
+        )
+
+        with self._state_lock:
+            self._run_storage = storage
+            self._active_target_id = resolved_target_id
+            self._steps_mm = validated_steps
+            self._current_step_idx = 0
+            self._recent_steps = []
+            self._awaiting_retry = False
+            self._last_drift_mm = None
+            self._sequence_state = SequenceState.HOMING
+            self._state_entered_monotonic = time.monotonic()
+
+        try:
+            with self._stage_lock:
+                self._stage.home()
+                stage_status = self._stage.read_status()
+        except HardwareError as exc:
+            self._latch_fault(
+                FaultState.COMM_ERROR,
+                f"Stage home failed at sequence start: {exc}",
+                stop_stage=True,
+            )
+            raise HardwareIOError(str(exc)) from exc
+
+        with self._state_lock:
+            self._latest_stage = stage_status
+
+        return self.get_status()
+
+    def confirm_scan(self, scan_id: str) -> Dict[str, Any]:
+        """Confirm completed manual TLS scan in READY_FOR_TLS and verify post-scan stability."""
+        if not isinstance(scan_id, str) or not scan_id.strip():
+            raise ValidationError("scan_id must be a non-empty string")
+
+        with self._state_lock:
+            if self._sequence_state != SequenceState.READY_FOR_TLS:
+                raise StateConflictError(
+                    f"confirm-scan requires READY_FOR_TLS, got {self._sequence_state.value}"
+                )
+            self._current_scan_id = scan_id.strip()
+            self._post_window.clear()
+            self._post_last_seq = self._ifm_sample_seq
+            self._awaiting_retry = False
+            self._state_entered_monotonic = time.monotonic()
+            self._sequence_state = SequenceState.POST_SCAN_VERIFY
+
+        return self.get_status()
+
+    def retry_step(self) -> Dict[str, Any]:
+        """Retry current step after an INVALID drift check, returning to SETTLING."""
+        with self._state_lock:
+            if self._sequence_state != SequenceState.POST_SCAN_VERIFY or not self._awaiting_retry:
+                raise StateConflictError(
+                    "retry-step is only permitted in POST_SCAN_VERIFY after an INVALID drift check"
+                )
+            self._awaiting_retry = False
+            self._current_scan_id = None
+            self._ifm_pre_mm = None
+            self._settle_sigma_measured_mm = None
+            self._env_pre = None
+            self._timestamp_pre_utc = None
+            self._settle_window.clear()
+            self._settle_last_seq = self._ifm_sample_seq
+            self._state_entered_monotonic = time.monotonic()
+            self._sequence_state = SequenceState.SETTLING
+
+        return self.get_status()
+
+    def abort_sequence(self) -> Dict[str, Any]:
+        """Abort active measurement run, stop motor, log ABORTED row, and return to IDLE."""
+        with self._state_lock:
+            if self._sequence_state not in ACTIVE_SEQUENCE_STATES:
+                raise StateConflictError(
+                    f"No active sequence to abort in state {self._sequence_state.value}"
+                )
+
+        try:
+            with self._stage_lock:
+                self._stage.emergency_stop()
+                stage_status = self._stage.read_status()
+        except Exception as exc:
+            _LOGGER.warning("Stage stop error during abort: %s", exc)
+            stage_status = None
+
+        aborted_row: Optional[Dict[str, Any]] = None
+        storage_ref: Optional[RunStorage] = None
+
+        with self._state_lock:
+            if stage_status is not None:
+                self._latest_stage = stage_status
+            if self._sequence_state in ACTIVE_SEQUENCE_STATES and self._run_storage is not None:
+                storage_ref = self._run_storage
+                aborted_row = self._build_aborted_row_locked()
+                if aborted_row is not None:
+                    self._recent_steps.append(aborted_row)
+                    self._recent_steps = self._recent_steps[-50:]
+            self._sequence_state = SequenceState.IDLE
+            self._clear_active_run_locked()
+
+        if storage_ref is not None and aborted_row is not None:
+            storage_ref.append_step(aborted_row)
+
+        return self.get_status()
+
+    def reset_sequence(self) -> Dict[str, Any]:
+        """Reset COMPLETED sequence back to IDLE so a new run/target board can start."""
+        with self._state_lock:
+            if self._sequence_state != SequenceState.COMPLETED:
+                raise StateConflictError(
+                    f"reset requires COMPLETED state, current state is {self._sequence_state.value}"
+                )
+            self._sequence_state = SequenceState.IDLE
+            self._clear_active_run_locked()
+        return self.get_status()
+
+    def set_environment(
+        self,
+        temp_c: Any,
+        pressure_hpa: Any,
+        rh_pct: Any,
+    ) -> Dict[str, Any]:
+        """Update ambient T, p, RH in environment backend and push to E1735A DLL."""
+        t_val = self._validate_finite_float(temp_c, "temp_c")
+        p_val = self._validate_finite_float(pressure_hpa, "pressure_hpa")
+        rh_val = self._validate_finite_float(rh_pct, "rh_pct")
+        if not (0.0 <= t_val <= 40.0):
+            raise ValidationError("temp_c must be between 0.0 and 40.0 deg C")
+        if not (700.0 <= p_val <= 1100.0):
+            raise ValidationError("pressure_hpa must be between 700.0 and 1100.0 hPa")
+        if not (0.0 <= rh_val <= 100.0):
+            raise ValidationError("rh_pct must be between 0.0 and 100.0 %")
+
+        try:
+            with self._ifm_lock:
+                env_setter = getattr(self._env, "set_environment", None)
+                if callable(env_setter):
+                    env_setter(t_val, p_val, rh_val)
+                ifm_updater = getattr(self._ifm, "update_environment", None)
+                if callable(ifm_updater):
+                    ifm_updater(t_val, p_val, rh_val)
+                ifm_sample, env_sample = self._read_ifm_and_env_locked()
+        except HardwareError as exc:
+            raise HardwareIOError(str(exc)) from exc
+
+        with self._state_lock:
+            self._latest_ifm = ifm_sample
+            self._latest_env = env_sample
+            self._ifm_sample_seq += 1
+
+        _LOGGER.info(
+            "Updated ambient environment: T=%.2f C, p=%.2f hPa, RH=%.1f %%, n_air=%.8f",
+            env_sample.temp_c,
+            env_sample.pressure_hpa,
+            env_sample.rh_pct,
+            env_sample.n_air or 0.0,
+        )
+        return self.get_status()
+
+    def clear_initiator(self) -> Dict[str, Any]:
+        """Send ClearInitiator (0CI?) to the stage controller (allowed in IDLE or FAULT_LATCHED)."""
+        with self._state_lock:
+            if self._sequence_state not in (SequenceState.IDLE, SequenceState.FAULT_LATCHED):
+                raise StateConflictError(
+                    "clear_initiator is only permitted in IDLE or FAULT_LATCHED, "
+                    f"current state is {self._sequence_state.value}"
+                )
+
+        try:
+            with self._stage_lock:
+                clear_fn = getattr(self._stage, "clear_initiator", None)
+                if callable(clear_fn):
+                    clear_fn()
+                stage_status = self._stage.read_status()
+        except HardwareError as exc:
+            raise HardwareIOError(str(exc)) from exc
+
+        with self._state_lock:
+            self._latest_stage = stage_status
+
+        _LOGGER.info("Stage ClearInitiator (0CI) executed")
+        return self.get_status()
+
+    def freerun_stage(self, direction: str, fast: bool = False) -> Dict[str, Any]:
+        """Start manual continuous freerun in IDLE (matches legacy LK5 f=700 / f=2000)."""
+        if direction not in ("+", "-"):
+            raise ValidationError("direction must be '+' or '-'")
+        with self._state_lock:
+            if self._sequence_state != SequenceState.IDLE or self._fault_state != FaultState.NONE:
+                raise StateConflictError(
+                    "Manual freerun is only permitted in IDLE without active fault, "
+                    f"current state is {self._sequence_state.value}"
+                )
+
+        freq_hz = 2000 if fast else 700
+        try:
+            with self._stage_lock:
+                freerun_fn = getattr(self._stage, "freerun", None)
+                if not callable(freerun_fn):
+                    raise HardwareError("Stage backend does not support freerun")
+                freerun_fn(direction, freq_hz)
+                stage_status = self._stage.read_status()
+        except HardwareError as exc:
+            raise HardwareIOError(str(exc)) from exc
+
+        with self._state_lock:
+            self._latest_stage = stage_status
+
+        _LOGGER.info("Manual freerun started (dir=%s, freq=%d Hz)", direction, freq_hz)
+        return self.get_status()
+
+    def stop_stage(self) -> Dict[str, Any]:
+        """Halt manual stage motion without latching FAULT_LATCHED (normal Stop button)."""
+        try:
+            with self._stage_lock:
+                stop_fn = getattr(self._stage, "stop_motion", None)
+                if callable(stop_fn):
+                    stop_fn()
+                else:
+                    self._stage.emergency_stop()
+                stage_status = self._stage.read_status()
+        except HardwareError as exc:
+            raise HardwareIOError(str(exc)) from exc
+
+        with self._state_lock:
+            self._latest_stage = stage_status
+
+        _LOGGER.info("Manual stage stop executed")
+        return self.get_status()
+
+    def record_manual_measurement(self, label: str = "") -> Dict[str, Any]:
+        """Take an immediate single-point snapshot (IFM + Stage + Env) and log to CSV."""
+        with self._state_lock:
+            if self._sequence_state != SequenceState.IDLE or self._fault_state != FaultState.NONE:
+                raise StateConflictError(
+                    "Manual measurement is only permitted in IDLE without active fault, "
+                    f"current state is {self._sequence_state.value}"
+                )
+
+        try:
+            with self._ifm_lock:
+                ifm_sample, env_sample = self._read_ifm_and_env_locked()
+            with self._stage_lock:
+                stage_status = self._stage.read_status()
+        except HardwareError as exc:
+            raise HardwareIOError(str(exc)) from exc
+
+        if not self._is_beam_sample_ok(ifm_sample):
+            raise StateConflictError(
+                "Cannot record manual measurement: laser beam invalid or below threshold"
+            )
+
+        with self._state_lock:
+            self._latest_ifm = ifm_sample
+            self._latest_env = env_sample
+            self._latest_stage = stage_status
+            self._ifm_sample_seq += 1
+
+            if self._manual_storage is None:
+                self._manual_storage = ManualMeasurementStorage.create(self._active_data_dir())
+            storage_ref = self._manual_storage
+            idx = len(self._manual_measurements) + 1
+            clean_label = str(label).strip() if label is not None else ""
+            if not clean_label:
+                clean_label = f"M{idx:03d}"
+
+            row: Dict[str, Any] = {
+                "point_idx": idx,
+                "label": clean_label,
+                "timestamp_utc": ifm_sample.timestamp_utc,
+                "stage_pos_mm": stage_status.position_mm,
+                "ifm_distance_mm": ifm_sample.distance_mm,
+                "beam_strength_pct": ifm_sample.beam_strength_pct,
+                "is_beam_valid": ifm_sample.is_beam_valid,
+                "temp_c": env_sample.temp_c,
+                "pressure_hpa": env_sample.pressure_hpa,
+                "rh_pct": env_sample.rh_pct,
+                "n_air": env_sample.n_air,
+            }
+            self._manual_measurements.append(row)
+            self._manual_measurements = self._manual_measurements[-100:]
+
+        storage_ref.append_measurement(row)
+        _LOGGER.info(
+            "Recorded manual measurement #%d (%s): stage=%.3f mm, ifm=%.4f mm",
+            row["point_idx"],
+            row["label"],
+            row["stage_pos_mm"],
+            row["ifm_distance_mm"],
+        )
+        return self.get_status()
+
+    def reset_manual_measurements(self) -> Dict[str, Any]:
+        """Clear in-memory manual measurement list so next capture starts a fresh CSV file."""
+        with self._state_lock:
+            self._manual_storage = None
+            self._manual_measurements = []
+        return self.get_status()
+
+    def create_project(self, name: str, description: str = "") -> Dict[str, Any]:
+        """Create a new project folder and immediately select it (only in IDLE)."""
+        with self._state_lock:
+            if self._sequence_state != SequenceState.IDLE:
+                raise StateConflictError(
+                    "Cannot create/switch project while a sequence is active "
+                    f"(state={self._sequence_state.value})"
+                )
+        try:
+            meta = self._project_manager.create_project(name=name, description=description)
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+        except FileExistsError as exc:
+            raise StateConflictError(str(exc)) from exc
+
+        with self._state_lock:
+            self._active_project_id = str(meta["project_id"])
+            self._manual_storage = None
+            self._manual_measurements = []
+            self._recent_steps = []
+        _LOGGER.info("Created and selected project '%s'", self._active_project_id)
+        return self.get_status()
+
+    def select_project(self, project_id: str) -> Dict[str, Any]:
+        """Switch active project folder (only in IDLE)."""
+        with self._state_lock:
+            if self._sequence_state != SequenceState.IDLE:
+                raise StateConflictError(
+                    "Cannot switch project while a sequence is active "
+                    f"(state={self._sequence_state.value})"
+                )
+        try:
+            proj_dir = self._project_manager.get_project_dir(project_id)
+        except (ValueError, FileNotFoundError) as exc:
+            raise ValidationError(str(exc)) from exc
+
+        with self._state_lock:
+            self._active_project_id = proj_dir.name
+            self._manual_storage = None
+            self._manual_measurements = []
+            self._recent_steps = []
+        _LOGGER.info("Selected project '%s'", self._active_project_id)
+        return self.get_status()
+
+    # --- Validation helpers ---
+
+    @staticmethod
+    def _validate_finite_float(value: Any, name: str) -> float:
+        if isinstance(value, bool):
+            raise ValidationError(f"{name} must be a numeric value, got bool")
+        try:
+            num = float(value)
+        except (TypeError, ValueError) as exc:
+            raise ValidationError(f"{name} must be a numeric value") from exc
+        if not math.isfinite(num):
+            raise ValidationError(f"{name} must be finite")
+        return num
+
+    def _validate_soft_limit(self, target_mm: float) -> None:
+        if target_mm < self._soft_min_mm or target_mm > self._soft_max_mm:
+            raise ValidationError(
+                f"Target position {target_mm:.3f} mm outside soft limits "
+                f"[{self._soft_min_mm:.1f}, {self._soft_max_mm:.1f}] mm"
+            )
+
+    def _validate_speed(self, speed_mm_s: Optional[float]) -> float:
+        if speed_mm_s is None:
+            return self._default_speed_mm_s
+        speed = self._validate_finite_float(speed_mm_s, "speed_mm_s")
+        if speed <= 0.0:
+            raise ValidationError("speed_mm_s must be positive")
+        return speed
