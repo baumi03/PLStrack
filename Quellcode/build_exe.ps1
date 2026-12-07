@@ -12,7 +12,7 @@ $BridgeDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ProjectRoot = Split-Path -Parent $BridgeDir
 $Venv32 = Join-Path $BridgeDir ".venv-win32"
 $BuildDir = Join-Path $BridgeDir "build_win32"
-$ReleaseDir = Join-Path $ProjectRoot "LK5_Control"
+$ReleaseDir = Join-Path $ProjectRoot "PLStrack"
 $Py32Spec = "cpython-3.12.13-windows-x86-none"
 
 Push-Location $BridgeDir
@@ -50,18 +50,18 @@ except Exception:
         throw "ifm_bridge.desktop import check failed in .venv-win32"
     }
 
-    Write-Host "[4/5] Building standalone windowed LK5Control.exe (x86) with PyInstaller..."
+    Write-Host "[4/5] Building standalone windowed PLStrack.exe (x86) with PyInstaller..."
     if (Test-Path $BuildDir) { Remove-Item -Recurse -Force $BuildDir }
     New-Item -ItemType Directory -Force -Path $ReleaseDir | Out-Null
 
     $UiDir = Join-Path $BridgeDir "src\ifm_bridge\ui"
-    $IconFile = Join-Path $UiDir "lk5_control.ico"
+    $IconFile = Join-Path $UiDir "plstrack.ico"
     & $PyExe -m PyInstaller `
         --noconfirm `
         --clean `
         --onefile `
         --windowed `
-        --name "LK5Control" `
+        --name "PLStrack" `
         --icon "$IconFile" `
         --workpath $BuildDir `
         --distpath $ReleaseDir `
@@ -156,7 +156,7 @@ except Exception:
     }
 
     # Convenience launcher for offline Mock testing (no console window)
-    "@echo off`r`nstart `"`" `"%~dp0LK5Control.exe`" --mock %*`r`n" | Set-Content -Path (Join-Path $ReleaseDir "Start_Mock.bat") -Encoding ASCII
+    "@echo off`r`nstart `"`" `"%~dp0PLStrack.exe`" --mock %*`r`n" | Set-Content -Path (Join-Path $ReleaseDir "Start_Mock.bat") -Encoding ASCII
 
     # Remove temporary PyInstaller build artifacts
     if (Test-Path $BuildDir) { Remove-Item -Recurse -Force $BuildDir }

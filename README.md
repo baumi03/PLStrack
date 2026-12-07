@@ -1,4 +1,4 @@
-# Vereinheitlichte Interferometer- & Motorsteuerung + TLS-Nahbereichsprüfstrecke
+# PLStrack – PLS-Prüfstrecken-Automation
 
 Steuerungs-, Sicherheits- und Protokollierungs-Bridge (`ifm_bridge`) für das HeNe-Laserinterferometer (**HP/Agilent/Keysight 5519A** mit USB-Messmodul und Klimasensorik) und den motorisierten $8\,\text{m}$-Schiebemesstisch (**DeMag LKS V2**) sowie Dokumentation für die Lasertracker-Kalibrierung und TLS-Nahbereichsprüfstrecke.
 
@@ -26,26 +26,26 @@ Steuerungs-, Sicherheits- und Protokollierungs-Bridge (`ifm_bridge`) für das He
 5. **Aufwärmzeit & Strahlverlust-Sperre:** Der 5519A-HeNe-Laser benötigt mindestens **$15\,\text{min}$ Aufwärmzeit** (Pre-Run-Checkliste). Jeder Strahlverlust während einer aktiven Messreihe rastet `FAULT_LATCHED` (`BEAM_LOST`) ein und stoppt den Antrieb sofort. In `IDLE` bleibt manuelles Freifahren (`Home` / `Jog` / `Move`) ohne Strahl möglich; Nullung und Sequenzstart sind ohne gültigen Strahl gesperrt.
 6. **Kein Stopp per Tastatur:** Weder `Esc` noch die Leertaste lösen einen Stopp aus. Den `STOP`-Knopf oder den Hardware-Not-Aus benutzen.
 7. **Automatische Scans:** Vor jeder automatischen Messreihe und vor jedem Fortsetzen nach einer Pause bestätigen, dass die Kabel am drehenden Scankopf frei sind. Während der Reihe bleibt eine Person im Raum. PLS- und Kopierfehler pausieren die Reihe, alle anderen Fehler beenden sie.
-8. **Scankopf ausrichten und Zeitplan:** Unter *PLS-Einstellungen → Manuelle Steuerung* dreht LK5Control den Scankopf horizontal (Kabel bestätigen, dann *Motor initialisieren*; dabei dreht sich der Kopf). Unter *Automatisierte Messreihe* lassen sich Messreihen mit Startzeit, Wiederholung und Gesamtdauer planen. STOP, Abbruch und Fehler beenden den Zeitplan. Verpasste Termine werden ausgelassen und nicht nachgeholt. Beides läuft derzeit nur mit dem simulierten PLS.
+8. **Scankopf ausrichten und Zeitplan:** Unter *PLS-Einstellungen → Manuelle Steuerung* dreht PLStrack den Scankopf horizontal (Kabel bestätigen, dann *Motor initialisieren*; dabei dreht sich der Kopf). Unter *Automatisierte Messreihe* lassen sich Messreihen mit Startzeit, Wiederholung und Gesamtdauer planen. STOP, Abbruch und Fehler beenden den Zeitplan. Verpasste Termine werden ausgelassen und nicht nachgeholt. Beides läuft derzeit nur mit dem simulierten PLS.
 9. **Verbindungen einstellen:** Ein Klick auf *Interferometer*, *Schlitten* oder *PLS* oben links öffnet die Einstellungen des Geräts (z. B. COM-Port des Schlittens, Mock-Modus). Die Klima-Quelle öffnet sich über das Feld neben *RH*. Nach Änderungen an Interferometer, Schlitten oder Klima werden alle Geräte neu verbunden: neu referenzieren und nullen. Der PLS-Modus lässt sich ohne Neuverbindung der anderen Geräte wechseln.
 
 ---
 
-## Schnellstart (`LK5 Control` / `bridge/`)
+## Schnellstart (`PLStrack`)
 
-### Standalone-Desktop-App (`LK5 Control`, 32-Bit x86 für Windows 11)
+### Standalone-Desktop-App (`PLStrack`, 32-Bit x86 für Windows 11)
 
-Das fertige 32-Bit-Bundle liegt unter `bridge/dist/LK5_Control/` (`LK5Control.exe` inkl. `E1735A.DLL`, `E1735ACORE.DLL`, `config.json` und `Start_Mock.bat`) und wird bei Bedarf über `bridge/build_exe.ps1` neu gebaut:
+Das fertige 32-Bit-Bundle liegt unter `PLStrack/` (`PLStrack.exe` inkl. `E1735A.DLL`, `E1735ACORE.DLL`, `config.json` und `Start_Mock.bat`) und wird bei Bedarf über `Quellcode/build_exe.ps1` neu gebaut:
 
-*   **Hardware-Betrieb (Pfad A – Win11-Laptop mit Adapterkabel):** `LK5Control.exe` direkt starten. Vorher in `bridge/dist/LK5_Control/config.json` prüfen, ob `serial_port` auf den tatsächlichen COM-Port des USB-RS232-Adapterkabels zeigt (im Geräte-Manager prüfen, häufig `COM3`/`COM4` statt `COM1`).
-*   **Mock-/Simulationstest:** `Start_Mock.bat` (oder `LK5Control.exe --mock`) starten.
+*   **Hardware-Betrieb (Pfad A – Win11-Laptop mit Adapterkabel):** `PLStrack.exe` direkt starten. Vorher in `PLStrack/config.json` prüfen, ob `serial_port` auf den tatsächlichen COM-Port des USB-RS232-Adapterkabels zeigt (im Geräte-Manager prüfen, häufig `COM3`/`COM4` statt `COM1`).
+*   **Mock-/Simulationstest:** `Start_Mock.bat` (oder `PLStrack.exe --mock`) starten.
 
 ### Entwicklungs- & CLI-Start (`uv`)
 
 Voraussetzung auf Windows 11: installiertes [`uv`](https://docs.astral.sh/uv/).
 
 ```bash
-cd bridge
+cd Quellcode
 uv sync --extra dev
 uv run python -m ifm_bridge --config config.json --mock
 ```
@@ -58,7 +58,7 @@ Beim Start gibt die Bridge die gebundene URL (Standard: `http://127.0.0.1:8765/`
 ### Linting & automatisierte Tests
 
 ```bash
-cd bridge
+cd Quellcode
 uv run ruff check src tests
 uv run pytest -v
 ```

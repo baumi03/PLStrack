@@ -41,7 +41,7 @@ def parse_desktop_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespa
     """Parse CLI arguments for the standalone desktop application."""
     parser = argparse.ArgumentParser(
         prog="ifm_bridge",
-        description="Desktop application for HP 5519A interferometer and Phytron linear stage",
+        description="Desktop application for interferometer, linear stage and profile laser scanner",
     )
     parser.add_argument(
         "--config",
@@ -82,7 +82,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         config = load_config(args.config, mock_override=args.mock)
     except Exception as exc:
         _show_message_box(
-            "Konfigurationsfehler – LK5 Control",
+            "Konfigurationsfehler – PLStrack",
             f"Die Konfigurationsdatei konnte nicht geladen werden:\n{args.config}\n\n{exc}",
             _MB_ICONERROR,
         )
@@ -96,11 +96,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except HardwareIOError as exc:
         _LOGGER.warning("Hardware connect failed during desktop startup: %s", exc)
         answer = _show_message_box(
-            "Hardware nicht verbunden – LK5 Control",
+            "Hardware nicht verbunden – PLStrack",
             (
                 "Die konfigurierte Labor-Hardware konnte nicht verbunden werden:\n\n"
                 f"{exc}\n\n"
-                "Möchten Sie LK5 Control stattdessen im Mock-/Simulationsmodus starten?"
+                "Möchten Sie PLStrack stattdessen im Mock-/Simulationsmodus starten?"
             ),
             _MB_YESNO | _MB_ICONWARNING,
         )
@@ -138,7 +138,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     try:
         import webview
 
-        title = "LK5 Control"
+        title = "PLStrack – PLS-Prüfstrecken-Automation"
         if server.mock_mode:
             title += " [Mock-Modus]"
 

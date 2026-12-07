@@ -41,9 +41,9 @@ _STATIC_FILES: Dict[str, str] = {
     "/index.html": "index.html",
     "/styles.css": "styles.css",
     "/app.js": "app.js",
-    "/lk5_control.png": "lk5_control.png",
-    "/lk5_control.ico": "lk5_control.ico",
-    "/favicon.ico": "lk5_control.ico",
+    "/plstrack.png": "plstrack.png",
+    "/plstrack.ico": "plstrack.ico",
+    "/favicon.ico": "plstrack.ico",
 }
 
 _CONTENT_TYPES: Dict[str, str] = {

@@ -347,7 +347,7 @@ def test_validation_rejections_and_auth_enforcement(tmp_path: Path) -> None:
 
         with urllib.request.urlopen(f"{url}/", timeout=2.0) as resp:
             assert resp.status == 200
-            assert "LK5 Control" in resp.read().decode("utf-8")
+            assert "PLStrack" in resp.read().decode("utf-8")
 
         # Protected endpoints reject missing/invalid token with 401
         code, _ = _http_json(url, "GET", "/api/status")

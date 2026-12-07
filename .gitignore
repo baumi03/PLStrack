@@ -14,7 +14,7 @@ Quellcode/dist/
 
 # Runtime logs
 logs/
-LK5_Control/logs/
+PLStrack/logs/
 *.log
 
 # OS / Editor

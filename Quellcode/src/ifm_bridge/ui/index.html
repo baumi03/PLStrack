@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>LK5 Control</title>
-  <link rel="icon" type="image/x-icon" href="/lk5_control.ico">
+  <title>PLStrack</title>
+  <link rel="icon" type="image/x-icon" href="/plstrack.ico">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -62,7 +62,7 @@
       <div class="strip-body">
         <div class="segmented segmented-vertical" role="radiogroup" aria-label="Scan-Modus">
           <label title="Scan von Hand auslösen und bestätigen"><input id="manual-scan-radio" type="radio" name="scan-mode" checked><span>Manuell</span></label>
-          <label id="auto-scan-label" title="LK5Control startet jeden Scan selbst"><input id="auto-scan-check" type="radio" name="scan-mode"><span>Automatik</span></label>
+          <label id="auto-scan-label" title="PLStrack startet jeden Scan selbst"><input id="auto-scan-check" type="radio" name="scan-mode"><span>Automatik</span></label>
         </div>
         <button id="seq-start-btn" type="button" class="tool tool-start" data-idle-only="1" title="Messreihe starten"><svg class="ico"><use href="#i-play"/></svg>Start</button>
         <button id="abort-seq-btn" type="button" class="tool tool-stop" title="Messreihe abbrechen"><svg class="ico"><use href="#i-stop"/></svg>Abbrechen</button>
@@ -147,7 +147,7 @@
 
   <div id="plan-banner" class="banner banner-plan hidden" role="status">
     <div><strong>ZEITPLAN AKTIV:</strong> <span id="plan-banner-text">–</span><br>
-    LK5Control muss geöffnet und der PC wach bleiben.</div>
+    PLStrack muss geöffnet und der PC wach bleiben.</div>
     <button id="plan-cancel-btn" type="button" class="btn btn-warning">Zeitplan beenden</button>
   </div>
 
@@ -237,7 +237,7 @@
               <input id="scan-id-input" type="text" placeholder="z. B. SCAN_001">
               <button id="confirm-scan-btn" type="button" class="btn btn-primary">Scan bestätigen</button>
             </div>
-            <p id="manual-scan-hint" class="hint-inline hidden">Oben ist „Automatik“ gewählt. LK5Control vergibt die Scan-IDs selbst.</p>
+            <p id="manual-scan-hint" class="hint-inline hidden">Oben ist „Automatik“ gewählt. PLStrack vergibt die Scan-IDs selbst.</p>
           </details>
 
           <details class="section" data-section="pls-auto">

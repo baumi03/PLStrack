@@ -370,7 +370,7 @@
     el.scannerConnectBtn.classList.toggle("hidden", isManual);
     el.autoScanLabel.title = isManual
       ? "Zuerst oben links auf „PLS“ klicken und den Modus wählen"
-      : "LK5Control startet jeden Scan selbst";
+      : "PLStrack startet jeden Scan selbst";
     el.manualScanRadio.disabled = !isIdle;
     el.autoScanCheck.disabled = !isIdle || isManual;
     el.scannerSimTag.classList.toggle("hidden", scanner.mode !== "mock");
@@ -1154,7 +1154,7 @@
     };
     if (scanner.mode === "manual" || !scanner.info) {
       const text = scanner.mode === "manual"
-        ? "PLS-Modus „Manuell“: LK5Control erhält keine Daten vom Profillaserscanner."
+        ? "PLS-Modus „Manuell“: PLStrack erhält keine Daten vom Profillaserscanner."
         : "PLS nicht verbunden.";
       el.plsVizSvg.innerHTML = '<g text-anchor="middle">' + label(500, 69, 13, "muted", text) + "</g>";
       return;
