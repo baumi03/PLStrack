@@ -737,42 +737,42 @@
     ticks.forEach(function (m) {
       const tx = mapX(m);
       const isWholeMeter = Math.abs((m / 1000) - Math.round(m / 1000)) < 0.01;
-      svg += '<line x1="' + tx.toFixed(1) + '" y1="62" x2="' + tx.toFixed(1) + '" y2="72" stroke="#64748b" stroke-width="1.5"/>';
-      svg += '<text x="' + tx.toFixed(1) + '" y="86" text-anchor="middle" font-size="11" fill="#94a3b8">' + (m / 1000).toFixed(isWholeMeter ? 0 : 1) + ' m</text>';
+      svg += '<line x1="' + tx.toFixed(1) + '" y1="62" x2="' + tx.toFixed(1) + '" y2="72" stroke="var(--viz-axis)" stroke-width="1.5"/>';
+      svg += '<text x="' + tx.toFixed(1) + '" y="86" text-anchor="middle" font-size="11" fill="var(--muted)">' + (m / 1000).toFixed(isWholeMeter ? 0 : 1) + ' m</text>';
     });
 
     // Rail bar
-    svg += '<rect x="' + x0 + '" y="54" width="' + span + '" height="8" rx="4" fill="#334155"/>';
+    svg += '<rect x="' + x0 + '" y="54" width="' + span + '" height="8" rx="4" fill="var(--viz-rail)"/>';
 
     // Laser emitter head at left
-    svg += '<rect x="14" y="20" width="38" height="24" rx="5" fill="#475569" stroke="#94a3b8" stroke-width="1.5"/>';
-    svg += '<circle cx="52" cy="32" r="4" fill="' + (beamOk ? '#ef4444' : '#64748b') + '"/>';
+    svg += '<rect x="14" y="20" width="38" height="24" rx="5" fill="var(--viz-device)" stroke="var(--viz-axis)" stroke-width="1.5"/>';
+    svg += '<circle cx="52" cy="32" r="4" fill="' + (beamOk ? '#ef4444' : 'var(--viz-axis)') + '"/>';
 
     // HeNe Laser beam to carriage
     if (beamOk) {
       svg += '<line x1="54" y1="32" x2="' + carX.toFixed(1) + '" y2="32" stroke="#ef4444" stroke-width="5" opacity="0.28"/>';
       svg += '<line x1="54" y1="32" x2="' + carX.toFixed(1) + '" y2="32" stroke="#f87171" stroke-width="2"/>';
     } else {
-      svg += '<line x1="54" y1="32" x2="' + carX.toFixed(1) + '" y2="32" stroke="#64748b" stroke-width="1.5" stroke-dasharray="5 5"/>';
+      svg += '<line x1="54" y1="32" x2="' + carX.toFixed(1) + '" y2="32" stroke="var(--viz-axis)" stroke-width="1.5" stroke-dasharray="5 5"/>';
     }
 
-    // Manual measurement markers (sky blue)
+    // Manual measurement markers (line color)
     (status.manual_measurements || []).forEach(function (m) {
       const mx = mapX(m.stage_pos_mm);
-      svg += '<circle cx="' + mx.toFixed(1) + '" cy="58" r="4.5" fill="#38bdf8" stroke="#0f172a" stroke-width="1"/>';
+      svg += '<circle cx="' + mx.toFixed(1) + '" cy="58" r="4.5" fill="var(--viz-line)" stroke="var(--surface)" stroke-width="1"/>';
     });
 
     // Sequence step markers (green OK, amber INVALID, red ABORTED)
     (status.recent_steps || []).forEach(function (s) {
       const sx = mapX(s.nominal_pos_mm);
-      const col = s.step_status === "OK" ? "#10b981" : (s.step_status === "INVALID" ? "#f59e0b" : "#ef4444");
-      svg += '<circle cx="' + sx.toFixed(1) + '" cy="58" r="5" fill="' + col + '" stroke="#0f172a" stroke-width="1.2"/>';
+      const col = s.step_status === "OK" ? "var(--success)" : (s.step_status === "INVALID" ? "var(--warning)" : "var(--danger)");
+      svg += '<circle cx="' + sx.toFixed(1) + '" cy="58" r="5" fill="' + col + '" stroke="var(--surface)" stroke-width="1.2"/>';
     });
 
     // Live carriage + retroreflector icon
-    svg += '<rect x="' + (carX - 16).toFixed(1) + '" y="42" width="32" height="14" rx="3" fill="#2563eb" stroke="#93c5fd" stroke-width="1.5"/>';
-    svg += '<polygon points="' + (carX - 7).toFixed(1) + ',32 ' + carX.toFixed(1) + ',22 ' + (carX + 7).toFixed(1) + ',32 ' + carX.toFixed(1) + ',42" fill="#bae6fd" stroke="#e0f2fe" stroke-width="1"/>';
-    svg += '<text x="' + carX.toFixed(1) + '" y="15" text-anchor="middle" font-size="11" font-weight="700" fill="#e2e8f0">' + posMm.toFixed(1) + ' mm</text>';
+    svg += '<rect x="' + (carX - 16).toFixed(1) + '" y="42" width="32" height="14" rx="3" fill="var(--primary)" stroke="var(--accent)" stroke-width="1.5"/>';
+    svg += '<polygon points="' + (carX - 7).toFixed(1) + ',32 ' + carX.toFixed(1) + ',22 ' + (carX + 7).toFixed(1) + ',32 ' + carX.toFixed(1) + ',42" fill="var(--viz-prism)" stroke="var(--primary)" stroke-width="1"/>';
+    svg += '<text x="' + carX.toFixed(1) + '" y="15" text-anchor="middle" font-size="11" font-weight="700" fill="var(--text)">' + posMm.toFixed(1) + ' mm</text>';
 
     el.railVizSvg.innerHTML = svg;
   }
@@ -804,14 +804,14 @@
       const mapX = function (v) { return padL + ((v - minX) / (maxX - minX)) * plotW; };
       const mapY = function (v) { return padT + plotH / 2 - (v / maxAbs) * (plotH / 2); };
 
-      let svg = '<line x1="' + padL + '" y1="' + mapY(0).toFixed(1) + '" x2="' + (W - padR) + '" y2="' + mapY(0).toFixed(1) + '" stroke="#64748b" stroke-width="1"/>';
+      let svg = '<line x1="' + padL + '" y1="' + mapY(0).toFixed(1) + '" x2="' + (W - padR) + '" y2="' + mapY(0).toFixed(1) + '" stroke="var(--viz-axis)" stroke-width="1"/>';
       // +/- 20 um limit lines
       [20, -20].forEach(function (lim) {
         const ly = mapY(lim).toFixed(1);
-        svg += '<line x1="' + padL + '" y1="' + ly + '" x2="' + (W - padR) + '" y2="' + ly + '" stroke="#f59e0b" stroke-width="1" stroke-dasharray="4 4"/>';
-        svg += '<text x="' + (padL - 6) + '" y="' + (Number(ly) + 4) + '" text-anchor="end" font-size="10" fill="#f59e0b">' + (lim > 0 ? '+20' : '-20') + ' µm</text>';
+        svg += '<line x1="' + padL + '" y1="' + ly + '" x2="' + (W - padR) + '" y2="' + ly + '" stroke="var(--warning)" stroke-width="1" stroke-dasharray="4 4"/>';
+        svg += '<text x="' + (padL - 6) + '" y="' + (Number(ly) + 4) + '" text-anchor="end" font-size="10" fill="var(--warning)">' + (lim > 0 ? '+20' : '-20') + ' µm</text>';
       });
-      svg += '<text x="' + (padL - 6) + '" y="' + (mapY(0) + 4).toFixed(1) + '" text-anchor="end" font-size="10" fill="#94a3b8">0 µm</text>';
+      svg += '<text x="' + (padL - 6) + '" y="' + (mapY(0) + 4).toFixed(1) + '" text-anchor="end" font-size="10" fill="var(--muted)">0 µm</text>';
 
       let poly = "";
       seqSteps.forEach(function (s, idx) {
@@ -819,15 +819,15 @@
         const py = mapY(ys[idx]);
         poly += px.toFixed(1) + "," + py.toFixed(1) + " ";
       });
-      svg += '<polyline fill="none" stroke="#38bdf8" stroke-width="2" points="' + poly.trim() + '"/>';
+      svg += '<polyline fill="none" stroke="var(--viz-line)" stroke-width="2" points="' + poly.trim() + '"/>';
       seqSteps.forEach(function (s, idx) {
         const px = mapX(xs[idx]);
         const py = mapY(ys[idx]);
-        const col = s.step_status === "OK" ? "#10b981" : "#f59e0b";
+        const col = s.step_status === "OK" ? "var(--success)" : "var(--warning)";
         svg += '<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="4.5" fill="' + col + '"/>';
       });
-      svg += '<text x="' + padL + '" y="' + (H - 8) + '" font-size="10" fill="#94a3b8">' + minX.toFixed(0) + ' mm</text>';
-      svg += '<text x="' + (W - padR) + '" y="' + (H - 8) + '" text-anchor="end" font-size="10" fill="#94a3b8">' + maxX.toFixed(0) + ' mm</text>';
+      svg += '<text x="' + padL + '" y="' + (H - 8) + '" font-size="10" fill="var(--muted)">' + minX.toFixed(0) + ' mm</text>';
+      svg += '<text x="' + (W - padR) + '" y="' + (H - 8) + '" text-anchor="end" font-size="10" fill="var(--muted)">' + maxX.toFixed(0) + ' mm</text>';
       el.chartVizSvg.innerHTML = svg;
       return;
     }
@@ -845,22 +845,22 @@
       };
       const mapY = function (v) { return padT + plotH - ((v - minY) / (maxY - minY)) * plotH; };
 
-      let svg = '<line x1="' + padL + '" y1="' + (padT + plotH) + '" x2="' + (W - padR) + '" y2="' + (padT + plotH) + '" stroke="#475569" stroke-width="1"/>';
-      svg += '<text x="' + (padL - 6) + '" y="' + (padT + 4) + '" text-anchor="end" font-size="10" fill="#94a3b8">' + maxY.toFixed(2) + '</text>';
-      svg += '<text x="' + (padL - 6) + '" y="' + (padT + plotH + 3) + '" text-anchor="end" font-size="10" fill="#94a3b8">' + minY.toFixed(2) + '</text>';
+      let svg = '<line x1="' + padL + '" y1="' + (padT + plotH) + '" x2="' + (W - padR) + '" y2="' + (padT + plotH) + '" stroke="var(--viz-axis)" stroke-width="1"/>';
+      svg += '<text x="' + (padL - 6) + '" y="' + (padT + 4) + '" text-anchor="end" font-size="10" fill="var(--muted)">' + maxY.toFixed(2) + '</text>';
+      svg += '<text x="' + (padL - 6) + '" y="' + (padT + plotH + 3) + '" text-anchor="end" font-size="10" fill="var(--muted)">' + minY.toFixed(2) + '</text>';
 
       let poly = "";
       manualRows.forEach(function (m, i) {
         poly += mapX(i).toFixed(1) + "," + mapY(ys[i]).toFixed(1) + " ";
       });
       if (manualRows.length > 1) {
-        svg += '<polyline fill="none" stroke="#38bdf8" stroke-width="2" points="' + poly.trim() + '"/>';
+        svg += '<polyline fill="none" stroke="var(--viz-line)" stroke-width="2" points="' + poly.trim() + '"/>';
       }
       manualRows.forEach(function (m, i) {
         const px = mapX(i);
         const py = mapY(ys[i]);
-        svg += '<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="4.5" fill="#38bdf8"/>';
-        svg += '<text x="' + px.toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle" font-size="10" fill="#94a3b8">' + (m.label || m.point_idx) + '</text>';
+        svg += '<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="4.5" fill="var(--viz-line)"/>';
+        svg += '<text x="' + px.toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle" font-size="10" fill="var(--muted)">' + (m.label || m.point_idx) + '</text>';
       });
       el.chartVizSvg.innerHTML = svg;
       return;
@@ -869,7 +869,7 @@
     if (el.chartTitle) {
       el.chartTitle.textContent = "Messwerte-Visualisierung";
     }
-    el.chartVizSvg.innerHTML = '<text x="500" y="95" text-anchor="middle" font-size="13" fill="#64748b">Noch keine Messwerte vorhanden – manuelle Messung aufnehmen oder Messreihe starten.</text>';
+    el.chartVizSvg.innerHTML = '<text x="500" y="95" text-anchor="middle" font-size="13" fill="var(--muted)">Noch keine Messwerte vorhanden – manuelle Messung aufnehmen oder Messreihe starten.</text>';
   }
 
   async function pollHealth() {
