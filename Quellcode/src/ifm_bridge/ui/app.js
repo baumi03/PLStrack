@@ -360,13 +360,13 @@
       const text = scanner.busy ? busyText : (scanner.connected ? readyText : "Getrennt");
       const level = scanner.busy ? "warn" : (scanner.connected ? "ok" : "danger");
       const device = scanner.info ? scanner.info.model + " " + scanner.info.serial_number : "nicht verbunden";
-      setStatusPill(el.scannerStatusBadge, el.scannerStatusText, text, level, "Scanner: " + device);
+      setStatusPill(el.scannerStatusBadge, el.scannerStatusText, text, level, "PLS: " + device);
     }
 
     el.scannerManualHint.classList.toggle("hidden", !isManual);
     el.scannerConnectBtn.classList.toggle("hidden", isManual);
     el.autoScanLabel.title = isManual
-      ? "Zuerst in den Einstellungen den Scanner-Modus wählen"
+      ? "Zuerst in den Einstellungen den PLS-Modus wählen"
       : "LK5Control startet jeden Scan selbst";
     el.manualScanRadio.disabled = !isIdle;
     el.autoScanCheck.disabled = !isIdle || isManual;
@@ -385,14 +385,14 @@
     el.cablesCheck.disabled = !scanner.info;
     if (!isIdle || !autoSelected || !scanner.info) { el.cablesCheck.checked = false; }
     el.scannerConnectText.textContent = scanner.connected ? "Trennen" : "Verbinden";
-    el.scannerConnectBtn.title = scanner.connected ? "Scanner trennen" : "Scanner verbinden";
+    el.scannerConnectBtn.title = scanner.connected ? "PLS trennen" : "PLS verbinden";
     el.scannerConnectBtn.disabled = !isIdle || Boolean(scanner.busy);
 
     el.manualScanBox.classList.toggle("hidden", autoSelected);
     el.manualScanHint.classList.toggle("hidden", !autoSelected);
     el.autoScanHint.classList.toggle("hidden", autoSelected);
     el.autoScanHint.textContent = isManual
-      ? "Der Scanner-Modus steht auf „Manuell“. Er lässt sich in den Einstellungen ändern."
+      ? "Der PLS-Modus steht auf „Manuell“. Er lässt sich in den Einstellungen ändern."
       : "Zum Nutzen oben in der Leiste „Automatik“ wählen.";
     el.autoScanProgress.classList.toggle("hidden", !scanner.automatic_run);
     el.autoScanProgressText.textContent = scanner.busy || isPaused
@@ -419,9 +419,9 @@
     const cables = el.headCablesCheck.checked && Boolean(scanner.connected);
     let lock = head.error || "";
     if (scanner.mode === "manual") {
-      lock = "Scanner-Modus „Manuell“: Den Scanner direkt am Gerät ausrichten.";
+      lock = "PLS-Modus „Manuell“: Den PLS direkt am Gerät ausrichten.";
     } else if (!scanner.connected) {
-      lock = (head.error ? head.error + ". " : "") + "Zuerst oben den Scanner verbinden.";
+      lock = (head.error ? head.error + ". " : "") + "Zuerst oben den PLS verbinden.";
     } else if (!noRun) {
       lock = "Während einer Messreihe oder Fehlersperre gesperrt.";
     } else if (!head.referenced && !head.action) {
@@ -1168,8 +1168,8 @@
     };
     if (scanner.mode === "manual" || !scanner.info) {
       const text = scanner.mode === "manual"
-        ? "Scanner-Modus „Manuell“: LK5Control erhält keine Daten vom Profillaserscanner."
-        : "Scanner nicht verbunden.";
+        ? "PLS-Modus „Manuell“: LK5Control erhält keine Daten vom Profillaserscanner."
+        : "PLS nicht verbunden.";
       el.plsVizSvg.innerHTML = '<g text-anchor="middle">' + label(500, 69, 13, "muted", text) + "</g>";
       return;
     }
@@ -1206,7 +1206,7 @@
       label(460, 60, 12, "muted", "Horizontal (Draufsicht)") + label(460, 80, 14, "text", range(hz[0], hz[1])) +
       label(690, 50, 12, "muted", "Eingestellter Scanbereich") +
       label(690, 70, 14, "text", "Auflösung " + stepValue(el.scanResolution) + ", Qualität " + stepValue(el.scanQuality)) +
-      label(690, 90, 12, "muted", "Noch keine Profildaten vom Scanner");
+      label(690, 90, 12, "muted", "Noch keine Profildaten vom PLS");
   }
 
   async function pollHealth() {
@@ -1426,7 +1426,7 @@
     if (autoScan && !cablesConfirmed) {
       const connected = Boolean(lastStatus && lastStatus.scanner && lastStatus.scanner.connected);
       showFeedback(
-        connected ? "Vor dem Start bestätigen, dass die Kabel am Scankopf frei sind." : "Zuerst mit dem Scanner verbinden.",
+        connected ? "Vor dem Start bestätigen, dass die Kabel am Scankopf frei sind." : "Zuerst mit dem PLS verbinden.",
         true
       );
       if (connected) { revealSection("pls", "pls-auto"); }
@@ -1550,11 +1550,11 @@
       "POST",
       connected ? "/api/scanner/disconnect" : "/api/scanner/connect",
       {},
-      connected ? "Scanner getrennt." : "Scanner verbunden."
+      connected ? "PLS getrennt." : "PLS verbunden."
     );
   });
   el.pauseConnectBtn.addEventListener("click", function () {
-    runAction("POST", "/api/scanner/connect", {}, "Scanner verbunden.");
+    runAction("POST", "/api/scanner/connect", {}, "PLS verbunden.");
   });
   el.resumeCablesCheck.addEventListener("change", function () {
     if (lastStatus) { renderStatus(lastStatus); }

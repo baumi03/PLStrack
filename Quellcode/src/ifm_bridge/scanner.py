@@ -228,7 +228,7 @@ class ScanRunner:
                 self._info = info
                 self._head = head
                 self._head_error = ""
-        _LOGGER.info("Scanner connected: %s %s", info.model, info.serial_number)
+        _LOGGER.info("PLS connected: %s %s", info.model, info.serial_number)
 
     def disconnect(self) -> None:
         with self._io_lock:
@@ -244,14 +244,14 @@ class ScanRunner:
             with self._lock:
                 info = self._info
             if info is None:
-                raise ScannerError("Scanner ist nicht verbunden")
+                raise ScannerError("PLS ist nicht verbunden")
             try:
                 status = self._backend.read_status()
             except Exception as exc:
                 self._mark_disconnected()
-                raise ScannerError(f"Scanner antwortet nicht: {exc}") from exc
+                raise ScannerError(f"PLS antwortet nicht: {exc}") from exc
         if status.active is not False:
-            raise ScannerError("Scanner ist nicht nachweislich in Ruhe")
+            raise ScannerError("PLS ist nicht nachweislich in Ruhe")
         if settings is not None:
             if settings.resolution not in info.resolutions:
                 raise ScannerError(f"Auflösung nicht verfügbar: {settings.resolution!r}")
@@ -276,9 +276,9 @@ class ScanRunner:
             if not permitted():
                 raise ScannerError("Motorbefehl verworfen: STOP wurde ausgelöst")
             if self._busy_locked():
-                raise ScannerError("Scanner ist noch beschäftigt")
+                raise ScannerError("PLS ist noch beschäftigt")
             if self._info is None or self._head is None:
-                raise ScannerError("Scanner ist nicht verbunden")
+                raise ScannerError("PLS ist nicht verbunden")
             if action == "hold" and not self._head.referenced:
                 raise ScannerError("Winkel noch unbekannt: zuerst den Motor initialisieren")
             self._stop = threading.Event()
@@ -308,7 +308,7 @@ class ScanRunner:
             _LOGGER.error("Scan head action %s failed: %s", action, exc)
             error = str(exc)
         if error and not self._stop_scanner():
-            error += " – Scannerzustand unbekannt"
+            error += " – PLS-Zustand unbekannt"
             self._mark_disconnected()
         self._refresh_head()
         with self._lock:
@@ -321,7 +321,7 @@ class ScanRunner:
         if action in ("hold", "release"):
             self._backend.hold_head(action == "hold")
             if self._backend.read_head().holding != (action == "hold"):
-                raise ScannerError("Halten oder Freigeben vom Scanner nicht bestätigt")
+                raise ScannerError("Halten oder Freigeben vom PLS nicht bestätigt")
             return
         if action == "initialize" or not self._backend.read_head().referenced:
             self._backend.reference_head()
@@ -380,7 +380,7 @@ class ScanRunner:
             if self._busy_locked():
                 raise ScannerError("Vorheriger Scan ist noch nicht abgeschlossen")
             if self._info is None:
-                raise ScannerError("Scanner ist nicht verbunden")
+                raise ScannerError("PLS ist nicht verbunden")
             self._stop = threading.Event()
             self._job = ScanJob(
                 scan_name=scan_name,
@@ -415,7 +415,7 @@ class ScanRunner:
         try:
             self.disconnect()
         except Exception as exc:
-            _LOGGER.warning("Scanner disconnect failed: %s", exc)
+            _LOGGER.warning("PLS disconnect failed: %s", exc)
 
     def snapshot(self) -> ScanJob:
         with self._lock:
@@ -466,7 +466,7 @@ class ScanRunner:
     def _require_not_busy(self) -> None:
         with self._lock:
             if self._busy_locked():
-                raise ScannerError("Scanner ist noch beschäftigt")
+                raise ScannerError("PLS ist noch beschäftigt")
 
     def _mark_disconnected(self) -> None:
         with self._lock:
@@ -499,7 +499,7 @@ class ScanRunner:
         if final["phase"] != ScanPhase.DONE and not self.snapshot().standstill_confirmed:
             final["standstill_confirmed"] = self._stop_scanner()
             if not final["standstill_confirmed"]:
-                final["detail"] += " – Scannerzustand unbekannt"
+                final["detail"] += " – PLS-Zustand unbekannt"
                 self._mark_disconnected()
 
         # Record first: a run may only continue once the scan is documented on disk.
@@ -518,14 +518,14 @@ class ScanRunner:
         try:
             return self._backend.stop() is True
         except Exception as exc:
-            _LOGGER.error("Scanner stop not confirmed: %s", exc)
+            _LOGGER.error("PLS stop not confirmed: %s", exc)
             return False
 
     def _scan_and_copy(
         self, scan_name: str, settings: ScanSettings, target_dir: Path, stop: threading.Event
     ) -> None:
         if self._backend.read_status().active is not False:
-            raise ScannerError("Scanner war vor dem Start nicht in Ruhe")
+            raise ScannerError("PLS war vor dem Start nicht in Ruhe")
         if stop.is_set():
             raise _StopRequested
         self._backend.start_scan(scan_name, settings)
@@ -534,14 +534,14 @@ class ScanRunner:
         self._update(phase=ScanPhase.FINALIZING)
         result = self._backend.finalize_scan()
         if not result.standstill:
-            raise ScannerError("Scanner hat den Stillstand nicht bestätigt")
+            raise ScannerError("PLS hat den Stillstand nicht bestätigt")
         self._update(
             standstill_confirmed=True,
             remote_path=result.remote_path,
             ended_utc=utc_now_iso(),
         )
         if result.scan_name != scan_name:
-            raise ScannerError(f"Unerwarteter Scanname vom Scanner: {result.scan_name!r}")
+            raise ScannerError(f"Unerwarteter Scanname vom PLS: {result.scan_name!r}")
         if not result.complete:
             raise ScannerError("Scan ist unvollständig")
         if stop.is_set():
@@ -571,7 +571,7 @@ class ScanRunner:
                 raise _StopRequested
             elapsed = time.monotonic() - begin
             if not seen_active and elapsed > self._start_timeout_s:
-                raise ScannerError("Scanner hat den Scan nicht begonnen (Zeitlimit)")
+                raise ScannerError("PLS hat den Scan nicht begonnen (Zeitlimit)")
             if elapsed > self._start_timeout_s + self._scan_timeout_s:
                 raise ScannerError("Scan nicht innerhalb des Zeitlimits beendet")
             status = self._backend.read_status()
@@ -629,7 +629,7 @@ class MockScannerBackend:
     def _check(self) -> None:
         if self.connection_lost or not self._connected:
             self._connected = False
-            raise ScannerError("Verbindung zum Scanner verloren (Simulation)")
+            raise ScannerError("Verbindung zum PLS verloren (Simulation)")
 
     def _active(self) -> bool:
         if self._scan_started is None or self.never_starts:
@@ -639,7 +639,7 @@ class MockScannerBackend:
     def connect(self) -> ScannerInfo:
         with self._lock:
             if self.connection_lost:
-                raise ScannerError("Scanner nicht erreichbar (Simulation)")
+                raise ScannerError("PLS nicht erreichbar (Simulation)")
             self._connected = True
         return ScannerInfo(
             model="Simulator",

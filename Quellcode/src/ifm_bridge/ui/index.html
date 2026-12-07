@@ -35,10 +35,10 @@
         <div id="stage-status-badge" class="status-tile badge-warn" title="Motorschlitten-Status">
           <svg class="ico"><use href="#i-stage"/></svg><span>Schlitten</span><strong id="stage-status-text">Verbinde…</strong>
         </div>
-        <div id="scanner-status-badge" class="status-tile badge-neutral" title="Scanner-Status">
-          <svg class="ico"><use href="#i-scan"/></svg><span>Scanner</span><strong id="scanner-status-text">Manuell</strong>
+        <div id="scanner-status-badge" class="status-tile badge-neutral" title="PLS-Status">
+          <svg class="ico"><use href="#i-scan"/></svg><span>PLS</span><strong id="scanner-status-text">Manuell</strong>
         </div>
-        <button id="scanner-connect-btn" type="button" class="tool tool-connect" title="Scanner verbinden"><svg class="ico"><use href="#i-plug"/></svg><span id="scanner-connect-text">Verbinden</span></button>
+        <button id="scanner-connect-btn" type="button" class="tool tool-connect" title="PLS verbinden"><svg class="ico"><use href="#i-plug"/></svg><span id="scanner-connect-text">Verbinden</span></button>
       </div>
       <div class="strip-caption">Verbindung</div>
     </div>
@@ -133,14 +133,14 @@
   <div id="pause-banner" class="banner banner-fault hidden" role="alert">
     <div>
       <strong>MESSREIHE PAUSIERT:</strong> <span id="pause-reason-text">–</span><br>
-      Der Schlitten steht. Scanner prüfen und bei Bedarf neu verbinden. „Fortsetzen“ wiederholt den Scan an dieser Position.
+      Der Schlitten steht. PLS prüfen und bei Bedarf neu verbinden. „Fortsetzen“ wiederholt den Scan an dieser Position.
       <label class="check-line">
         <input id="resume-cables-check" type="checkbox">
         Kabel am drehenden Scankopf sind erneut geprüft und frei.
       </label>
     </div>
     <div class="btn-row-compact">
-      <button id="pause-connect-btn" type="button" class="btn btn-secondary">Scanner verbinden</button>
+      <button id="pause-connect-btn" type="button" class="btn btn-secondary">PLS verbinden</button>
       <button id="resume-seq-btn" type="button" class="btn btn-warning">Fortsetzen</button>
     </div>
   </div>
@@ -264,7 +264,7 @@
 
           <details class="section" data-section="pls-params">
             <summary>Messparameter</summary>
-            <p id="scanner-manual-hint" class="hint-inline">Im Scanner-Modus „Manuell“ werden die Parameter direkt am Scanner eingestellt.</p>
+            <p id="scanner-manual-hint" class="hint-inline">Im PLS-Modus „Manuell“ werden die Parameter direkt am PLS eingestellt.</p>
             <div class="auto-scan-fields">
               <div class="step-slider">
                 <label for="scan-resolution">Auflösung</label><output id="scan-resolution-text" for="scan-resolution">–</output>
@@ -446,7 +446,7 @@
           </select>
         </div>
         <div>
-          <label for="set-scanner-mode">Scanner-Modus</label>
+          <label for="set-scanner-mode">PLS-Modus</label>
           <select id="set-scanner-mode">
             <option value="manual">Manuell (Scan bestätigen)</option>
             <option value="mock">Mock (Simulation)</option>

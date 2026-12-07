@@ -430,7 +430,7 @@ def test_connection_loss_while_turning_disconnects(rig: Rig) -> None:
     rig.scanner.head_speed_deg_s = 1.0
     rig.ctrl.control_scanner_head("move", 10.0, cables_confirmed=True)
     rig.scanner.connection_lost = True
-    assert "Scannerzustand unbekannt" in wait_head(rig)["error"]
+    assert "PLS-Zustand unbekannt" in wait_head(rig)["error"]
     assert not rig.ctrl.get_status()["scanner"]["connected"]
 
 
@@ -507,7 +507,7 @@ def test_plan_ends_with_reason_if_scanner_is_missing(rig: Rig) -> None:
     make_plan(rig, delay_s=0.3)
     rig.ctrl.disconnect_scanner()
     status = wait_until(rig.ctrl.get_status, lambda s: s["plan"] is None)
-    assert "Scanner ist nicht verbunden" in status["plan_message"]
+    assert "PLS ist nicht verbunden" in status["plan_message"]
     assert status["sequence_state"] == "IDLE"
 
 

@@ -848,7 +848,7 @@ class BridgeController:
                 and (job_overdue or job.phase in (ScanPhase.FAILED, ScanPhase.ABORTED))
             ):
                 self._pause_locked(
-                    "Scanner antwortet nicht innerhalb des Zeitlimits – Zustand unbekannt"
+                    "PLS antwortet nicht innerhalb des Zeitlimits – Zustand unbekannt"
                     if job_overdue
                     else job.detail
                 )
@@ -1339,7 +1339,7 @@ class BridgeController:
         settings: Optional[ScanSettings] = None
         if auto_scan:
             if self._scanner is None:
-                raise ValidationError("Automatischer Scan: Scanner ist auf 'Manuell' eingestellt")
+                raise ValidationError("Automatischer Scan: PLS ist auf 'Manuell' eingestellt")
             if cables_confirmed is not True:
                 raise ValidationError("Kabel am drehenden Scankopf müssen bestätigt werden")
             if (
@@ -1666,7 +1666,7 @@ class BridgeController:
     ) -> Dict[str, Any]:
         """Align the scan head by hand: initialize, move, hold or release."""
         if self._scanner is None:
-            raise StateConflictError("Scanner ist auf 'Manuell' eingestellt")
+            raise StateConflictError("PLS ist auf 'Manuell' eingestellt")
         angle = self._validate_finite_float(angle_deg, "angle_deg") if action == "move" else None
         if action in ("initialize", "move") and cables_confirmed is not True:
             raise ValidationError("Kabel am drehenden Scankopf müssen bestätigt werden")
@@ -1695,7 +1695,7 @@ class BridgeController:
 
     def _scanner_command(self, name: str) -> Dict[str, Any]:
         if self._scanner is None:
-            raise StateConflictError("Scanner ist auf 'Manuell' eingestellt")
+            raise StateConflictError("PLS ist auf 'Manuell' eingestellt")
         with self._state_lock:
             state = self._sequence_state
             if state in ACTIVE_SEQUENCE_STATES and state != SequenceState.PAUSED:

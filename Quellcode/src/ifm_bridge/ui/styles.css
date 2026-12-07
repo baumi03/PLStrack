@@ -261,6 +261,8 @@ body {
   .metric { min-width: 7.8rem; font-size: 0.68rem; }
   .strip .project-tools { width: 7.2rem; }
   .env-fields { grid-template-columns: repeat(2, 3.9rem); gap: 0.15rem 0.25rem; }
+  .strip .env-fields input[type="number"] { padding-inline: 0.2rem; appearance: textfield; }
+  .strip .env-fields input::-webkit-inner-spin-button { display: none; }
   .strip .status-tile { width: 4.4rem; padding-inline: 0.1rem; font-size: 0.64rem; }
   .strip .project-tools .btn { padding-inline: 0.2rem; }
 }
