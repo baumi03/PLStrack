@@ -47,7 +47,7 @@ def _make_test_config(tmp_path: Path, **overrides: Any) -> Dict[str, Any]:
         "target_tolerance_mm": 0.25,
         "default_speed_mm_s": 100.0,
         "jog_step_mm": 10.0,
-        "tls_origin_to_stage_zero_mm": 2000.0,
+        "tls_origin_to_stage_zero_mm": 29980.0,
         "min_tls_distance_mm": 1500.0,
         "default_steps_mm": [0.0, 500.0, 1000.0],
         "settle_window_size": 5,
@@ -333,8 +333,8 @@ def test_fault_latches_limit_comm_and_watchdogs(tmp_path: Path) -> None:
 def test_validation_rejections_and_auth_enforcement(tmp_path: Path) -> None:
     server, thread, url, ctrl, _mock = _start_live_server(
         tmp_path,
-        tls_origin_to_stage_zero_mm=2000.0,
-        min_tls_distance_mm=2200.0,
+        tls_origin_to_stage_zero_mm=5000.0,
+        min_tls_distance_mm=1500.0,
     )
     token = server.session_token
     try:
@@ -390,7 +390,7 @@ def test_validation_rejections_and_auth_enforcement(tmp_path: Path) -> None:
         )
         assert code == 400
 
-        # step_mm=100 -> 2000 + 100 = 2100 < 2200 (min_tls_distance_mm) -> 400
+        # step_mm=4000 -> 5000 - 4000 = 1000 < 1500 (min_tls_distance_mm) -> 400
         code, _ = _http_json(
             url,
             "POST",
@@ -399,7 +399,7 @@ def test_validation_rejections_and_auth_enforcement(tmp_path: Path) -> None:
             {
                 "target_color": "white",
                 "operator": "Pascal",
-                "steps_mm": [100.0, 500.0],
+                "steps_mm": [100.0, 4000.0],
                 "checklist_confirmed": True,
             },
         )

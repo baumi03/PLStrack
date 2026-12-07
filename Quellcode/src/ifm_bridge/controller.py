@@ -119,7 +119,7 @@ class BridgeController:
             self._config.get("dll_returns_compensated_air", True)
         )
         self._tls_origin_to_stage_zero_mm = float(
-            self._config.get("tls_origin_to_stage_zero_mm", 2000.0)
+            self._config.get("tls_origin_to_stage_zero_mm", 29980.0)
         )
         self._min_tls_distance_mm = float(self._config.get("min_tls_distance_mm", 1500.0))
         self._settle_window_size = max(1, int(self._config.get("settle_window_size", 10)))
@@ -1331,11 +1331,12 @@ class BridgeController:
         for idx, val in enumerate(raw_steps):
             step_val = self._validate_finite_float(val, f"steps_mm[{idx}]")
             self._validate_soft_limit(step_val)
-            tls_dist = self._tls_origin_to_stage_zero_mm + step_val
-            if tls_dist < self._min_tls_distance_mm:
+            # The PLS stands opposite the interferometer: positive positions approach it.
+            pls_dist = self._tls_origin_to_stage_zero_mm - step_val
+            if pls_dist < self._min_tls_distance_mm:
                 raise ValidationError(
-                    f"Step {step_val} mm yields TLS distance {tls_dist} mm < "
-                    f"min_tls_distance_mm ({self._min_tls_distance_mm} mm)"
+                    f"Position {step_val:.0f} mm: Abstand zum PLS wäre {pls_dist:.0f} mm, "
+                    f"Mindestabstand ist {self._min_tls_distance_mm:.0f} mm"
                 )
             validated_steps.append(step_val)
 

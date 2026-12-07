@@ -119,7 +119,7 @@ except Exception:
         target_tolerance_mm = 0.25
         default_speed_mm_s = 10.0
         jog_step_mm = 10.0
-        tls_origin_to_stage_zero_mm = 2000.0
+        tls_origin_to_stage_zero_mm = 29980.0
         min_tls_distance_mm = 1500.0
         default_steps_mm = @(0.0, 500.0, 1000.0, 1500.0, 2000.0, 2500.0, 3000.0, 3500.0, 4000.0, 4500.0)
         settle_window_size = 10

@@ -32,7 +32,7 @@
   "settle_sigma_mm": 0.005,
   "min_tls_distance_mm": 1500,
   "settle_timeout_s": 15,
-  "tls_origin_to_stage_zero_mm": 2000,
+  "tls_origin_to_stage_zero_mm": 29980,
   "stage_mode": "phytron",
   "e1735a_laser_sense": -1,
   "serial_port": "COM4",

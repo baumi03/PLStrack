@@ -973,6 +973,9 @@
     el.projectSelect.disabled = !isIdle;
   }
 
+  // Pillars P1 to P9: horizontal distance from P1 in mm (network measurement, 2026-11-17).
+  const PILLARS_MM = [0, 3737, 7482, 11240, 14996, 18737, 22483, 26230, 29980];
+
   function renderRailViz(status) {
     if (!el.railVizSvg) {
       return;
@@ -984,10 +987,11 @@
     const maxMm = Math.max(minMm + 100, Number(softLimits[1] || 4500));
     if (el.railVizSvg.parentElement) {
       el.railVizSvg.parentElement.title =
-        "Live-Übersicht der Prüfstrecke (" + minMm.toFixed(0) + "–" + maxMm.toFixed(0) + " mm)";
+        "Live-Übersicht der Prüfstrecke (" + minMm.toFixed(0) + "–" + maxMm.toFixed(0) + " mm). " +
+        "Links die Messpfeiler in kleinerem Maßstab, der Abstand von P9 zum Schlitten ist noch nicht eingemessen.";
     }
-    // As seen in the lab: interferometer and zero point on the right, positions grow leftwards.
-    const x0 = 40;
+    // As seen in the lab: PLS on pillar P1 far left, interferometer and zero point on the right.
+    const x0 = 400;
     const x1 = 942;
     const span = x1 - x0;
     function mapX(mm) {
@@ -1018,6 +1022,31 @@
       svg += '<text x="' + tx.toFixed(1) + '" y="86" text-anchor="middle" font-size="11" fill="var(--muted)">' + (m / 1000).toFixed(isWholeMeter ? 0 : 1) + ' m</text>';
     });
 
+    // Pillars at their own scale, separated from the rail by a break mark
+    const lengthMm = PILLARS_MM[PILLARS_MM.length - 1];
+    const pillarX = PILLARS_MM.map(function (mm) { return 36 + (mm / lengthMm) * 290; });
+    svg += '<line x1="18" y1="72" x2="344" y2="72" stroke="var(--viz-rail)" stroke-width="2"/>';
+    pillarX.forEach(function (px, i) {
+      svg += '<rect x="' + (px - 5).toFixed(1) + '" y="44" width="10" height="28" rx="1.5" fill="var(--viz-device)" stroke="var(--viz-axis)" stroke-width="1"/>';
+      svg += '<text x="' + px.toFixed(1) + '" y="86" text-anchor="middle" font-size="11" fill="var(--muted)">P' + (i + 1) + '</text>';
+    });
+    svg += '<text x="' + ((pillarX[0] + pillarX[8]) / 2).toFixed(1) + '" y="15" text-anchor="middle" font-size="11" fill="var(--muted)">P1–P9: ' + (lengthMm / 1000).toFixed(2).replace(".", ",") + ' m</text>';
+    svg += '<path d="M354 78l8-12M361 78l8-12" stroke="var(--viz-axis)" stroke-width="1.5"/>';
+
+    // PLS on P1 and its laser plane towards the target plate on the carriage
+    const plsX = pillarX[0];
+    const plateX = carX - 13;
+    const scanner = status.scanner || {};
+    if (scanner.job && scanner.job.phase === "SCANNING") {
+      svg += '<polygon points="' + plsX + ',32 ' + plateX.toFixed(1) + ',20 ' + plateX.toFixed(1) + ',42" fill="var(--accent)" opacity="0.35"/>';
+    } else {
+      svg += '<line x1="' + (plsX + 12) + '" y1="32" x2="' + plateX.toFixed(1) + '" y2="32" stroke="var(--viz-axis)" stroke-width="1" stroke-dasharray="3 6"/>';
+    }
+    const plsColor = scanner.connected ? "var(--accent)" : "var(--viz-axis)";
+    svg += '<path d="M' + (plsX - 11) + ' 44V22h7v14h8V22h7v22z" fill="var(--viz-device)" stroke="' + plsColor + '" stroke-width="1.5" stroke-linejoin="round"/>';
+    svg += '<circle cx="' + plsX + '" cy="29" r="3" fill="' + plsColor + '"/>';
+    svg += '<text x="' + plsX + '" y="15" text-anchor="middle" font-size="11" font-weight="700" fill="var(--text)">PLS</text>';
+
     // Rail bar
     svg += '<rect x="' + x0 + '" y="54" width="' + span + '" height="8" rx="4" fill="var(--viz-rail)"/>';
 
@@ -1046,7 +1075,8 @@
       svg += '<circle cx="' + sx.toFixed(1) + '" cy="58" r="5" fill="' + col + '" stroke="var(--surface)" stroke-width="1.2"/>';
     });
 
-    // Live carriage + retroreflector icon
+    // Live carriage with target plate (PLS side) and retroreflector (interferometer side)
+    svg += '<rect x="' + (plateX - 2).toFixed(1) + '" y="19" width="4" height="24" rx="1" fill="var(--text)"/>';
     svg += '<rect x="' + (carX - 16).toFixed(1) + '" y="42" width="32" height="14" rx="3" fill="var(--primary)" stroke="var(--accent)" stroke-width="1.5"/>';
     svg += '<polygon points="' + (carX - 7).toFixed(1) + ',32 ' + carX.toFixed(1) + ',22 ' + (carX + 7).toFixed(1) + ',32 ' + carX.toFixed(1) + ',42" fill="var(--viz-prism)" stroke="var(--primary)" stroke-width="1"/>';
     svg += '<text x="' + carX.toFixed(1) + '" y="15" text-anchor="middle" font-size="11" font-weight="700" fill="var(--text)">' + posMm.toFixed(1) + ' mm</text>';
