@@ -1368,6 +1368,7 @@
       const clamped = Math.max(80, Math.min(150, Number(pct) || 100));
       document.documentElement.style.fontSize = ((clamped / 100) * 16).toFixed(2) + "px";
       localStorage.setItem("lk5_ui_scale_pct", String(clamped));
+      window.dispatchEvent(new Event("resize"));
       el.uiScaleSlider.value = String(clamped);
       if (el.uiScaleValue) {
         el.uiScaleValue.textContent = clamped + " %";
@@ -1473,11 +1474,17 @@
     return Math.round(Math.max(min, Math.min(Math.max(min, max), Number(value) || min)));
   }
 
+  // Minimum sizes follow the UI scale, so the controls always fit.
+  function panelSize(key) {
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    return key === "left"
+      ? clamp(layout.left, 17.5 * rem, workspace.clientWidth * 0.5)
+      : clamp(layout.bottom, 7 * rem, workspace.clientHeight * 0.7);
+  }
+
   function applyLayout() {
-    const leftPx = clamp(layout.left, 280, workspace.clientWidth * 0.5);
-    const bottomPx = clamp(layout.bottom, 110, workspace.clientHeight * 0.7);
-    workspace.style.setProperty("--left-w", leftPx + "px");
-    workspace.style.setProperty("--bottom-h", bottomPx + "px");
+    workspace.style.setProperty("--left-w", panelSize("left") + "px");
+    workspace.style.setProperty("--bottom-h", panelSize("bottom") + "px");
     ["project", "settings", "data"].forEach(function (name) {
       document.getElementById("panel-" + name).classList.toggle("hidden", !layout.panels[name]);
       document.querySelector("[data-panel='" + name + "']").setAttribute("aria-pressed", String(layout.panels[name]));
@@ -1504,6 +1511,7 @@
     splitter.addEventListener("pointermove", function (event) {
       if (splitter.hasPointerCapture(event.pointerId)) {
         layout[key] = sizeAt(event, workspace.getBoundingClientRect());
+        layout[key] = panelSize(key);
         applyLayout();
       }
     });
@@ -1511,7 +1519,8 @@
     splitter.addEventListener("keydown", function (event) {
       if (arrows[event.key]) {
         event.preventDefault();
-        layout[key] += arrows[event.key];
+        layout[key] = panelSize(key) + arrows[event.key];
+        layout[key] = panelSize(key);
         saveLayout();
       }
     });

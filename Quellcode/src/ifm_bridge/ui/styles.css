@@ -339,6 +339,7 @@ body {
 .col-left {
   flex: none;
   width: var(--left-w, 350px);
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: 0.4rem;
@@ -463,18 +464,35 @@ body {
 .history-item .mono { flex: none; }
 .history-item:hover { background: var(--hover); color: var(--text); }
 
+/* Knöpfe schrumpfen mit der Seitenleiste (cqi = 1 % ihrer Breite) */
+.col-left .btn:not(.btn-icon) {
+  padding: clamp(0.26rem, 1.75cqi, 0.38rem) clamp(0.2rem, 2cqi, 0.75rem);
+  font-size: clamp(0.72rem, 3.75cqi, 0.82rem);
+  white-space: nowrap;
+}
+
+.col-left .btn.btn-drive { font-size: clamp(0.9rem, 5.2cqi, 1.15rem); }
+
 /* Messeinstellungen */
 .section { border-bottom: 1px solid var(--border); padding-bottom: 0.15rem; }
 .section[open] { padding-bottom: 0.7rem; }
 
 .section summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.1rem 0.45rem;
   padding: 0.5rem 0.1rem;
   font-weight: 600;
   cursor: pointer;
 }
 
+.section summary::before { content: "▶"; width: 0.8rem; font-size: 0.65rem; }
+.section[open] summary::before { content: "▼"; }
+
+/* Rechtsbündig; bei schmaler Leiste eine eigene Zeile */
 .summary-info {
-  float: right;
+  margin-left: auto;
   font-size: 0.72rem;
   font-weight: 400;
   color: var(--muted);
@@ -509,7 +527,7 @@ body {
 
 .drive-bar {
   display: grid;
-  grid-template-columns: 1fr 1fr 1.3fr 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.3fr) repeat(2, minmax(0, 1fr));
   gap: 0.35rem;
   margin-bottom: 0.5rem;
 }
@@ -527,8 +545,6 @@ body {
   gap: 0.45rem;
   margin-bottom: 0.5rem;
 }
-
-.pos-row .btn { padding-inline: 0.3rem; }
 
 .step-slider {
   display: grid;
