@@ -8,33 +8,9 @@
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <!-- Aufbau nach dem Messmodus von PLSmon: Titelzeile, Befehlsleiste mit Gruppen,
+  <!-- Aufbau nach dem Messmodus von PLSmon: eine feste Leiste mit Gruppen,
        links Motorschlitten und PLS, Mitte Live-Messung, unten Daten und Meldungen. -->
-  <header class="titlebar">
-    <img src="/lk5_control.png" alt="" class="app-logo">
-    <h1>LK5 Control</h1>
-    <div class="topbar-center">
-      <label for="token-input">Session-Token:</label>
-      <input id="token-input" type="password" autocomplete="off" placeholder="Bearer-Token aus Start-Konsole">
-      <button id="token-save-btn" type="button" class="btn btn-secondary btn-sm">Übernehmen</button>
-    </div>
-    <div class="titlebar-right">
-      <button type="button" class="btn btn-icon" data-panel="stage" title="Motorschlitteneinstellungen ein-/ausblenden" aria-label="Motorschlitteneinstellungen ein-/ausblenden"><svg class="ico"><use href="#i-stage"/></svg></button>
-      <button type="button" class="btn btn-icon" data-panel="pls" title="PLS-Einstellungen ein-/ausblenden" aria-label="PLS-Einstellungen ein-/ausblenden"><svg class="ico"><use href="#i-scan"/></svg></button>
-      <button type="button" class="btn btn-icon" data-panel="data" title="Daten und Meldungen ein-/ausblenden" aria-label="Daten und Meldungen ein-/ausblenden"><svg class="ico"><use href="#i-table"/></svg></button>
-      <button id="layout-reset-btn" type="button" class="btn btn-icon" title="Ansicht zurücksetzen" aria-label="Ansicht zurücksetzen"><svg class="ico"><use href="#i-reset"/></svg></button>
-      <button id="strip-toggle-btn" type="button" class="btn btn-icon" title="Befehlsleiste ein-/ausblenden" aria-label="Befehlsleiste ein-/ausblenden">
-        <svg class="ico"><use href="#i-chevrons"/></svg>
-      </button>
-      <button id="settings-open-btn" type="button" class="btn btn-icon" title="Einstellungen (Hardware, Design, Skalierung, Ton)" aria-label="Einstellungen">
-        <svg class="ico"><use href="#i-sliders"/></svg>
-      </button>
-      <button id="estop-btn" type="button" class="btn btn-estop" title="Sofort-Halt">STOP</button>
-    </div>
-  </header>
-
   <svg width="0" height="0" class="icon-defs" aria-hidden="true">
-    <symbol id="i-chevrons" viewBox="0 0 24 24"><path d="M7 11l5-5 5 5M7 18l5-5 5 5"/></symbol>
     <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z" fill="currentColor"/></symbol>
     <symbol id="i-stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></symbol>
@@ -48,7 +24,9 @@
     <symbol id="i-reset" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 3-6.2M4 4v5h5"/></symbol>
   </svg>
 
-  <nav id="command-strip" class="strip" aria-label="Befehlsleiste">
+  <header class="topbar">
+    <img src="/lk5_control.png" alt="LK5 Control" title="LK5 Control" class="app-logo">
+    <nav id="command-strip" class="strip" aria-label="Befehlsleiste">
     <div class="strip-group">
       <div class="strip-body conn-grid" aria-label="Gerätestatus">
         <span id="ifm-status-badge" class="badge status-pill badge-warn" title="Interferometer-Status">
@@ -124,7 +102,22 @@
       <div class="strip-caption">Umgebung</div>
     </div>
 
-  </nav>
+    </nav>
+    <div class="topbar-center">
+      <label for="token-input">Session-Token:</label>
+      <input id="token-input" type="password" autocomplete="off" placeholder="Bearer-Token aus Start-Konsole">
+      <button id="token-save-btn" type="button" class="btn btn-secondary btn-sm">Übernehmen</button>
+    </div>
+    <div class="topbar-right">
+      <button type="button" class="btn btn-icon" data-panel="stage" title="Motorschlitteneinstellungen ein-/ausblenden" aria-label="Motorschlitteneinstellungen ein-/ausblenden"><svg class="ico"><use href="#i-stage"/></svg></button>
+      <button type="button" class="btn btn-icon" data-panel="pls" title="PLS-Einstellungen ein-/ausblenden" aria-label="PLS-Einstellungen ein-/ausblenden"><svg class="ico"><use href="#i-scan"/></svg></button>
+      <button type="button" class="btn btn-icon" data-panel="data" title="Daten und Meldungen ein-/ausblenden" aria-label="Daten und Meldungen ein-/ausblenden"><svg class="ico"><use href="#i-table"/></svg></button>
+      <button id="layout-reset-btn" type="button" class="btn btn-icon" title="Ansicht zurücksetzen" aria-label="Ansicht zurücksetzen"><svg class="ico"><use href="#i-reset"/></svg></button>
+      <button id="settings-open-btn" type="button" class="btn btn-icon" title="Einstellungen (Hardware, Design, Skalierung, Ton)" aria-label="Einstellungen">
+        <svg class="ico"><use href="#i-sliders"/></svg>
+      </button>
+    </div>
+  </header>
 
   <div id="conn-warning-banner" class="banner banner-danger hidden" role="alert">
     <div><strong>VERBINDUNG UNTERBROCHEN!</strong>
@@ -159,7 +152,7 @@
       <section id="panel-stage" class="dock dock-settings" aria-label="Motorschlitteneinstellungen">
         <div class="dock-head"><h2>Motorschlitteneinstellungen</h2></div>
         <div class="dock-body">
-          <details class="section" data-section="stage-manual" open>
+          <details class="section" data-section="stage-manual">
             <summary>Manuelle Steuerung <span id="stage-flags" class="summary-info">–</span></summary>
             <div class="drive-bar" aria-label="Dauerlauf-Steuerung">
               <button id="drive-left-fast-btn" type="button" class="btn btn-drive" data-idle-only="1" title="Schnell nach links (0GF-, f=2000)" aria-label="Schnell nach links">&laquo;</button>
@@ -178,10 +171,10 @@
               <button id="jog-minus-btn" type="button" class="btn btn-secondary" data-idle-only="1">Jog &minus;</button>
               <button id="jog-plus-btn" type="button" class="btn btn-secondary" data-idle-only="1">Jog +</button>
             </div>
-            <button id="clear-init-btn" type="button" class="btn btn-warning btn-sm" title="Setzt die gespeicherte Endschalter-Meldung der Motorsteuerung zurück (Phytron 0CI). Der Schlitten bewegt sich dabei nicht.">Initiator löschen (0CI)</button>
+            <button id="clear-init-btn" type="button" class="btn btn-warning btn-sm" title="Setzt die gespeicherte Endschalter-Meldung der Motorsteuerung zurück (Phytron 0CI). Der Schlitten bewegt sich dabei nicht.">Endschalter zurücksetzen</button>
           </details>
 
-          <details class="section" data-section="stage-auto" open>
+          <details class="section" data-section="stage-auto">
             <summary>Automatische Steuerung</summary>
             <div class="form-grid">
               <label class="wide">Sollpositionen [mm] (<span id="steps-range">0–4500</span>, kommagetrennt)
@@ -206,7 +199,7 @@
       <section id="panel-pls" class="dock dock-settings" aria-label="PLS-Einstellungen">
         <div class="dock-head"><h2>PLS-Einstellungen</h2><span id="scanner-sim-tag" class="badge badge-warn hidden">Simulation</span></div>
         <div class="dock-body">
-          <details class="section" data-section="pls-manual" open>
+          <details class="section" data-section="pls-manual">
             <summary>Manuelle Steuerung</summary>
             <div id="manual-scan-box" class="scan-box">
               <label for="scan-id-input">TLS-Scan-ID</label>
@@ -216,7 +209,7 @@
             <p id="manual-scan-hint" class="hint-inline hidden">Oben ist „Automatik“ gewählt. LK5Control vergibt die Scan-IDs selbst.</p>
           </details>
 
-          <details class="section" data-section="pls-auto" open>
+          <details class="section" data-section="pls-auto">
             <summary>Automatische Steuerung</summary>
             <p id="auto-scan-hint" class="hint-inline">–</p>
             <div class="form-grid auto-scan-fields">
@@ -228,7 +221,7 @@
             </label>
           </details>
 
-          <details class="section" data-section="pls-params" open>
+          <details class="section" data-section="pls-params">
             <summary>Messparameter</summary>
             <p id="scanner-manual-hint" class="hint-inline">Im Scanner-Modus „Manuell“ werden die Parameter direkt am Scanner eingestellt.</p>
             <div class="auto-scan-fields">
@@ -262,6 +255,7 @@
             <span>Lauf: <strong id="active-run">–</strong></span>
             <span>Schritt: <strong id="step-progress">0 / 0</strong></span>
             <progress id="run-progress" max="1" value="0" aria-label="Fortschritt der Messreihe"></progress>
+            <button id="estop-btn" type="button" class="btn btn-estop" title="Sofort-Halt">STOP</button>
           </div>
         </div>
         <div class="dock-body">

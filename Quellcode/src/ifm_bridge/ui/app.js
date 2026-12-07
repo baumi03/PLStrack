@@ -1170,7 +1170,7 @@
 
   if (el.clearInitBtn) {
     el.clearInitBtn.addEventListener("click", function () {
-      runAction("POST", "/api/stage/clear-initiator", {}, "Initiator-Fehler gelöscht (0CI).");
+      runAction("POST", "/api/stage/clear-initiator", {}, "Endschalter-Meldung zurückgesetzt.");
     });
   }
 
@@ -1270,6 +1270,12 @@
   el.seqStartBtn.addEventListener("click", function () {
     if (!ifmDetected || warmupRemaining > 0) {
       showFeedback("Bitte warten, bis der 5519A Aufwärm-Timer abgelaufen ist.", true);
+      return;
+    }
+    if (!el.operatorInput.value.trim()) {
+      showFeedback("Bitte zuerst die Bedienperson eintragen.", true);
+      revealSection("stage", "stage-auto");
+      el.operatorInput.focus();
       return;
     }
     const steps = parseStepsList();
@@ -1503,12 +1509,12 @@
 
   // --- Workspace layout: panels, splitters, sections and tabs (stored per computer) ---
   const LAYOUT_KEY = "lk5_layout";
+  const LEFT_SHARE = 0.316;
   const DEFAULT_LAYOUT = {
-    left: 350,
+    left: null, // null: LEFT_SHARE of the window
     bottom: 165,
-    strip: true,
     panels: { stage: true, pls: true, data: true },
-    sections: { "stage-manual": true, "stage-auto": true, "pls-manual": true, "pls-auto": true, "pls-params": true },
+    sections: { "stage-manual": false, "stage-auto": false, "pls-manual": false, "pls-auto": false, "pls-params": false },
   };
   const workspace = document.getElementById("workspace");
   const sections = Array.from(document.querySelectorAll("details[data-section]"));
@@ -1535,7 +1541,7 @@
   function panelSize(key) {
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
     return key === "left"
-      ? clamp(layout.left, 17.5 * rem, workspace.clientWidth * 0.5)
+      ? clamp(layout.left ?? workspace.clientWidth * LEFT_SHARE, 17.5 * rem, workspace.clientWidth * 0.5)
       : clamp(layout.bottom, 7 * rem, workspace.clientHeight * 0.7);
   }
 
@@ -1550,7 +1556,6 @@
     document.getElementById("col-left").classList.toggle("hidden", !leftVisible);
     document.getElementById("split-left").classList.toggle("hidden", !leftVisible);
     document.getElementById("split-bottom").classList.toggle("hidden", !layout.panels.data);
-    document.getElementById("command-strip").classList.toggle("hidden", !layout.strip);
     sections.forEach(function (section) { section.open = layout.sections[section.dataset.section]; });
   }
 
@@ -1605,10 +1610,6 @@
       layout.sections[section.dataset.section] = !section.open;
       saveLayout();
     });
-  });
-  document.getElementById("strip-toggle-btn").addEventListener("click", function () {
-    layout.strip = !layout.strip;
-    saveLayout();
   });
   document.getElementById("layout-reset-btn").addEventListener("click", function () {
     localStorage.removeItem(LAYOUT_KEY);
