@@ -283,6 +283,9 @@ def test_fault_latches_limit_comm_and_watchdogs(tmp_path: Path) -> None:
         code, _ = _http_json(url, "POST", "/api/fault/acknowledge", token, {})
         assert code == 200
 
+        # A start is refused until the interferometer is read successfully again
+        _wait_until(lambda: ctrl.get_status()["ifm_connected"])
+
         # 3. move_timeout_s -> WATCHDOG_TIMEOUT
         mock.inject_stall_moving(True)
         code, _ = _http_json(

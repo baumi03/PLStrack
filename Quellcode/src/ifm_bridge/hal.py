@@ -317,7 +317,8 @@ class MockBackend:
 
     def freerun(self, direction: str, freq_hz: int) -> None:
         """Simulate continuous manual freerun until stop_motion() or emergency_stop()."""
-        sign = 1.0 if direction == "+" else -1.0
+        # Like the real LK5 stage (phytron_step_sign -1): motor "-" increases the position.
+        sign = -1.0 if direction == "+" else 1.0
         speed_mm_s = max(1.0, float(freq_hz) * 0.00549863 * 10.0)
         with self._stage_lock:
             if self._comm_error_active:
@@ -356,12 +357,12 @@ class MockBackend:
                 dt = max(0.0, now - self._freerun_last_ts)
                 self._freerun_last_ts = now
                 next_pos = self._position_mm + self._freerun_vel_mm_s * dt
-                if next_pos <= 0.0:
+                if next_pos <= 0.0 and self._freerun_vel_mm_s < 0.0:
                     self._position_mm = 0.0
                     self._freerun_vel_mm_s = 0.0
                     self._is_moving = False
-                elif next_pos >= 7800.0:
-                    self._position_mm = 7800.0
+                elif next_pos >= 4500.0 and self._freerun_vel_mm_s > 0.0:
+                    self._position_mm = 4500.0
                     self._freerun_vel_mm_s = 0.0
                     self._is_moving = False
                 else:

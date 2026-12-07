@@ -179,3 +179,12 @@ def test_time_limits_follow_distance_and_real_speed(tmp_path: Path) -> None:
     # Unknown position: allow the whole configured travel.
     ctrl._latest_stage = status(0.0, False)
     assert ctrl._homing_timeout_locked() == pytest.approx(1.25 * 4500.0 / home_speed + 15.0)
+
+
+def test_mock_freerun_direction_matches_real_stage() -> None:
+    mock = MockBackend()
+    mock.connect()
+    mock.freerun("-", 2000)
+    mock.read_status()  # must not stop at the zero point it is leaving
+    time.sleep(0.05)
+    assert mock.read_status().position_mm > 0.0

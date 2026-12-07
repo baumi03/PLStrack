@@ -824,12 +824,13 @@
       el.railVizSvg.parentElement.title =
         "Live-Übersicht der Prüfstrecke (" + minMm.toFixed(0) + "–" + maxMm.toFixed(0) + " mm)";
     }
-    const x0 = 58;
-    const x1 = 960;
+    // As seen in the lab: interferometer and zero point on the right, positions grow leftwards.
+    const x0 = 40;
+    const x1 = 942;
     const span = x1 - x0;
     function mapX(mm) {
       const clamped = Math.max(minMm, Math.min(maxMm, Number(mm || 0)));
-      return x0 + ((clamped - minMm) / (maxMm - minMm)) * span;
+      return x1 - ((clamped - minMm) / (maxMm - minMm)) * span;
     }
 
     const posMm = status.stage ? Number(status.stage.position_mm || 0) : 0;
@@ -837,8 +838,9 @@
     const carX = mapX(posMm);
 
     let svg = "";
-    // Dynamic scale ticks every 1000 mm (or 2000 mm if span > 12 m) plus end limit
-    const stepMm = (maxMm - minMm) > 12000 ? 2000 : 1000;
+    // Scale ticks every 500 mm (coarser on longer tracks) plus end limit
+    const spanMm = maxMm - minMm;
+    const stepMm = spanMm > 12000 ? 2000 : (spanMm > 8000 ? 1000 : 500);
     const ticks = [minMm];
     const firstTick = Math.ceil((minMm + 1) / stepMm) * stepMm;
     for (let t = firstTick; t < maxMm; t += stepMm) {
@@ -857,16 +859,16 @@
     // Rail bar
     svg += '<rect x="' + x0 + '" y="54" width="' + span + '" height="8" rx="4" fill="var(--viz-rail)"/>';
 
-    // Laser emitter head at left
-    svg += '<rect x="14" y="20" width="38" height="24" rx="5" fill="var(--viz-device)" stroke="var(--viz-axis)" stroke-width="1.5"/>';
-    svg += '<circle cx="52" cy="32" r="4" fill="' + (beamOk ? '#ef4444' : 'var(--viz-axis)') + '"/>';
+    // Laser emitter head at right
+    svg += '<rect x="948" y="20" width="38" height="24" rx="5" fill="var(--viz-device)" stroke="var(--viz-axis)" stroke-width="1.5"/>';
+    svg += '<circle cx="948" cy="32" r="4" fill="' + (beamOk ? '#ef4444' : 'var(--viz-axis)') + '"/>';
 
     // HeNe Laser beam to carriage
     if (beamOk) {
-      svg += '<line x1="54" y1="32" x2="' + carX.toFixed(1) + '" y2="32" stroke="#ef4444" stroke-width="5" opacity="0.28"/>';
-      svg += '<line x1="54" y1="32" x2="' + carX.toFixed(1) + '" y2="32" stroke="#f87171" stroke-width="2"/>';
+      svg += '<line x1="946" y1="32" x2="' + carX.toFixed(1) + '" y2="32" stroke="#ef4444" stroke-width="5" opacity="0.28"/>';
+      svg += '<line x1="946" y1="32" x2="' + carX.toFixed(1) + '" y2="32" stroke="#f87171" stroke-width="2"/>';
     } else {
-      svg += '<line x1="54" y1="32" x2="' + carX.toFixed(1) + '" y2="32" stroke="var(--viz-axis)" stroke-width="1.5" stroke-dasharray="5 5"/>';
+      svg += '<line x1="946" y1="32" x2="' + carX.toFixed(1) + '" y2="32" stroke="var(--viz-axis)" stroke-width="1.5" stroke-dasharray="5 5"/>';
     }
 
     // Manual measurement markers (line color)
