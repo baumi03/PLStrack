@@ -550,6 +550,7 @@
     const isAutoRun = Boolean(status.scanner && status.scanner.automatic_run);
     el.seqState.textContent = seqState === "READY_FOR_TLS" && isAutoRun ? "Scan" : (STATE_TEXT[seqState] || seqState);
     el.seqState.title = seqState;
+    el.seqStartBtn.classList.toggle("is-active", isActiveSeq);
     el.runProgress.max = Math.max(1, status.total_steps || 0);
     el.runProgress.value = status.current_step_idx || 0;
     el.activeRun.textContent = status.active_run_id || "–";

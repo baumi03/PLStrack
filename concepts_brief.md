@@ -210,7 +210,7 @@ Für die Pause wurde ein eigener Zustand `PAUSED` gewählt. Ein Fehlerkennzeiche
 * Es gibt keine automatische Wiederholung.
 * Nur Scanner- und Kopierfehler pausieren die Reihe. Strahlverlust, Interferometer-, Schlitten- und Endschalterfehler sowie NOT-HALT beenden sie.
 * Während einer automatischen Reihe bleibt eine Person im Raum.
-* Hauptknöpfe bleiben in beiden Modi `#007D9B` mit weißem Text.
+* Die Oberfläche übernimmt Aufbau und Standardfarben des PLSmon-Messmodus (Akzent `#0069B4`). Das ersetzt die Farbschemata weiter oben.
 
 ### Empfohlen, noch zu bestätigen
 
