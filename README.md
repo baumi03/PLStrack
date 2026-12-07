@@ -35,7 +35,7 @@ Steuerungs-, Sicherheits- und Protokollierungs-Bridge (`ifm_bridge`) für das He
 
 ### Standalone-Desktop-App (`PLStrack`, 32-Bit x86 für Windows 11)
 
-Das fertige 32-Bit-Bundle liegt unter `PLStrack/` (`PLStrack.exe` inkl. `E1735A.DLL`, `E1735ACORE.DLL`, `config.json` und `Start_Mock.bat`) und wird bei Bedarf über `Quellcode/build_exe.ps1` neu gebaut:
+Das fertige 32-Bit-Bundle liegt unter `PLStrack/` (`PLStrack.exe` inkl. `E1735A.DLL`, `E1735ACORE.DLL`, `config.json` und `Start_Mock.bat`) und wird bei Bedarf über `source/build_exe.ps1` neu gebaut:
 
 *   **Hardware-Betrieb (Pfad A – Win11-Laptop mit Adapterkabel):** `PLStrack.exe` direkt starten. Vorher in `PLStrack/config.json` prüfen, ob `serial_port` auf den tatsächlichen COM-Port des USB-RS232-Adapterkabels zeigt (im Geräte-Manager prüfen, häufig `COM3`/`COM4` statt `COM1`).
 *   **Mock-/Simulationstest:** `Start_Mock.bat` (oder `PLStrack.exe --mock`) starten.
@@ -45,7 +45,7 @@ Das fertige 32-Bit-Bundle liegt unter `PLStrack/` (`PLStrack.exe` inkl. `E1735A.
 Voraussetzung auf Windows 11: installiertes [`uv`](https://docs.astral.sh/uv/).
 
 ```bash
-cd Quellcode
+cd source
 uv sync --extra dev
 uv run python -m ifm_bridge --config config.json --mock
 ```
@@ -58,7 +58,7 @@ Beim Start gibt die Bridge die gebundene URL (Standard: `http://127.0.0.1:8765/`
 ### Linting & automatisierte Tests
 
 ```bash
-cd Quellcode
+cd source
 uv run ruff check src tests
 uv run pytest -v
 ```

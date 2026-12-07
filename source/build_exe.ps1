@@ -84,7 +84,7 @@ except Exception:
         os_path = "path_a_win11"
         host = "127.0.0.1"
         port = 8765
-        data_dir = "../Messdaten"
+        data_dir = "../measurements"
         log_dir = "./logs"
         interferometer_mode = "e1735a"
         stage_mode = "phytron"
@@ -143,8 +143,8 @@ except Exception:
         Write-Host "      Preserved existing config.json"
     }
 
-    # Copy 32-bit Agilent E1735A DLLs alongside the EXE if present in win7-labor-pc/ or interferometer/
-    $DllSourceDir = Join-Path $ProjectRoot "win7-labor-pc\Agilent Technologies\E1733A"
+    # Copy 32-bit Agilent E1735A DLLs alongside the EXE if present in win7-lab-pc/ or interferometer/
+    $DllSourceDir = Join-Path $ProjectRoot "win7-lab-pc\Agilent Technologies\E1733A"
     if (-not (Test-Path $DllSourceDir)) {
         $DllSourceDir = Join-Path $ProjectRoot "interferometer\Agilent Technologies\E1733A"
     }

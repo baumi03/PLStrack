@@ -1,5 +1,5 @@
 # Win7 laboratory PC backup archive (~17.8 GB, kept locally only)
-win7-labor-pc/
+win7-lab-pc/
 
 # Python virtual environments & build caches
 .venv/
@@ -9,8 +9,8 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 .ruff_cache/
-Quellcode/build_win32/
-Quellcode/dist/
+source/build_win32/
+source/dist/
 
 # Runtime logs
 logs/
@@ -22,6 +22,6 @@ PLStrack/logs/
 Thumbs.db
 
 # Scan files (large) and proprietary Z+F / PLSmon binaries
-Messdaten/**/scans/
+measurements/**/scans/
 *.zfs
 PLSMon*.exe

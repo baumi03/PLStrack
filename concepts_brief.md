@@ -24,7 +24,7 @@ Unabhängig davon bekommt die Oberfläche neue Farben für den hellen und den du
 
 Pfadkürzel in diesem Dokument:
 
-* `S/` = `Quellcode/src/ifm_bridge/`
+* `S/` = `source/src/ifm_bridge/`
 * `Design` = `docs/designs/interferometer_stage_tls_test_track.md`
 * `PLS/` = `C:/Program Files/PLSmon 0.1.44/_internal/PLSMon_Z+F_Ctrl/`
 * `O/` = Konstantenauszüge aus dem PLSmon-Bytecode (temporärer Ordner, nicht im Repository)

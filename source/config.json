@@ -2,7 +2,7 @@
   "os_path": "mock",
   "host": "127.0.0.1",
   "port": 8765,
-  "data_dir": "../Messdaten",
+  "data_dir": "../measurements",
   "log_dir": "../logs",
   "interferometer_mode": "mock",
   "stage_mode": "mock",

@@ -1,6 +1,6 @@
 {
   "ifm_poll_hz": 20,
-  "data_dir": "../Messdaten",
+  "data_dir": "../measurements",
   "move_timeout_s": 60,
   "env_rh_pct": 50,
   "interferometer_mode": "e1735a",
