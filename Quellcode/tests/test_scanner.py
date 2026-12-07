@@ -1,0 +1,362 @@
+"""Automatic scanning with the simulated scanner: normal run, pauses, STOP and records."""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import json
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterator, List, Optional
+
+import pytest
+
+from ifm_bridge.controller import BridgeController, StateConflictError, ValidationError
+from ifm_bridge.hal import FaultState, MockBackend, SequenceState
+from ifm_bridge.scanner import MockScannerBackend, ScanRunner, ScanSettings
+from ifm_bridge.server import build_controller_from_config, create_server
+
+SETTINGS = {"resolution": "high", "quality": "normal"}
+
+
+class RecordingStage(MockBackend):
+    """Mock that records all target positions."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.moves: List[float] = []
+        self.on_move: Callable[[], None] = lambda: None
+
+    def move_absolute(self, target_mm: float, speed_mm_s: float) -> None:
+        self.on_move()
+        self.moves.append(target_mm)
+        super().move_absolute(target_mm, speed_mm_s)
+
+
+def wait_until(read: Callable[[], Any], accept: Callable[[Any], bool]) -> Any:
+    deadline = time.monotonic() + 5.0
+    value = read()
+    while not accept(value):
+        if time.monotonic() > deadline:
+            raise AssertionError(f"Condition not reached, last value: {value}")
+        time.sleep(0.005)
+        value = read()
+    return value
+
+
+class Rig:
+    """Controller with simulated stage, interferometer and scanner."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        self.stage = RecordingStage()
+        self.scanner = MockScannerBackend(scan_duration_s=0.05)
+        self.runner = ScanRunner(
+            self.scanner, "mock", poll_interval_s=0.01, start_timeout_s=0.5, scan_timeout_s=0.5
+        )
+        self.data_dir = tmp_path / "data"
+        config: Dict[str, Any] = {
+            "data_dir": str(self.data_dir),
+            "soft_limits_mm": [0.0, 4500.0],
+            "default_steps_mm": [0.0, 500.0],
+            "default_speed_mm_s": 10.0,
+            "ifm_poll_hz": 200.0,
+            "stage_poll_hz": 200.0,
+            "settle_window_size": 3,
+            "move_timeout_s": 60.0,
+        }
+        self.ctrl = BridgeController(config, self.stage, self.stage, self.stage, self.runner)
+
+    def start(self, **overrides: Any) -> None:
+        args: Dict[str, Any] = {
+            "target_color": "white",
+            "operator": "Test",
+            "checklist_confirmed": True,
+            "auto_scan": True,
+            "cables_confirmed": True,
+            "scan_settings": SETTINGS,
+        }
+        args.update(overrides)
+        self.ctrl.start_sequence(**args)
+
+    def wait(self, state: SequenceState) -> Dict[str, Any]:
+        return wait_until(self.ctrl.get_status, lambda s: s["sequence_state"] == state.value)
+
+    def wait_phase(self, phase: str) -> None:
+        wait_until(lambda: self.runner.snapshot().phase.value, lambda p: p == phase)
+
+    def rows(self, name: str) -> List[Dict[str, str]]:
+        with next(self.data_dir.rglob(name)).open(encoding="utf-8", newline="") as handle:
+            return list(csv.DictReader(handle))
+
+
+@pytest.fixture()
+def rig(tmp_path: Path) -> Iterator[Rig]:
+    result = Rig(tmp_path)
+    result.ctrl.start()
+    result.ctrl.connect_scanner()
+    try:
+        yield result
+    finally:
+        result.ctrl.stop()
+
+
+def test_automatic_run_records_verified_scans(rig: Rig) -> None:
+    rig.start(scan_repetitions=2)
+    rig.wait(SequenceState.COMPLETED)
+
+    wait_until(lambda: len(rig.rows("sequence.csv")), lambda n: n == 4)
+    steps, scans = rig.rows("sequence.csv"), rig.rows("scans.csv")
+    assert [float(row["nominal_pos_mm"]) for row in steps] == [0.0, 0.0, 500.0, 500.0]
+    assert {row["step_status"] for row in steps} == {"OK"}
+    assert [row["scan_id"] for row in steps] == [row["scan_name"] for row in scans]
+    assert len(set(rig.scanner.started_scans)) == 4
+    assert all(name.startswith("SIM_") for name in rig.scanner.started_scans)
+    scans_dir = next(rig.data_dir.rglob("scans.csv")).parent / "scans"
+    for row in scans:
+        data = (scans_dir / row["local_file"]).read_bytes()
+        assert row["scan_status"] == "DONE"
+        assert row["sha256"] == hashlib.sha256(data).hexdigest()
+    metadata = json.loads(next(rig.data_dir.rglob("metadata.json")).read_text(encoding="utf-8"))
+    assert metadata["scanner"]["mode"] == "mock"
+    assert metadata["scanner"]["settings"]["resolution"] == "high"
+
+
+def test_stage_never_moves_before_copy_is_verified(rig: Rig) -> None:
+    phases: List[str] = []
+    rig.stage.on_move = lambda: phases.append(rig.runner.snapshot().phase.value)
+    rig.scanner.copy_delay_s = 0.2
+    rig.start()
+    rig.wait(SequenceState.COMPLETED)
+    assert phases == ["NONE", "DONE"]
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "never_starts",
+        "never_ends",
+        "partial_scan",
+        "wrong_name",
+        "copy_fails",
+        "copy_truncated",
+        "stop_unconfirmed",
+        "frozen_revision",
+    ],
+)
+def test_scanner_fault_pauses_without_moving_on(rig: Rig, fault: str) -> None:
+    setattr(rig.scanner, fault, True)
+    rig.start()
+    status = rig.wait(SequenceState.PAUSED)
+    time.sleep(0.1)
+    assert status["pause_reason"]
+    assert rig.stage.moves == [0.0]
+    assert len(rig.scanner.started_scans) == 1  # no automatic retry
+    assert rig.rows("sequence.csv") == []
+    assert [row["scan_status"] for row in rig.rows("scans.csv")] == ["FAILED"]
+
+
+def test_resume_after_connection_loss(rig: Rig) -> None:
+    rig.scanner.scan_duration_s = 0.3
+    rig.start()
+    rig.wait_phase("SCANNING")
+    rig.scanner.connection_lost = True
+    status = rig.wait(SequenceState.PAUSED)
+    assert status["scanner"]["connected"] is False
+    assert "unbekannt" in status["pause_reason"]
+
+    rig.scanner.connection_lost = False
+    with pytest.raises(ValidationError):
+        rig.ctrl.resume_sequence(cables_confirmed=False)
+    with pytest.raises(StateConflictError):  # no automatic reconnect
+        rig.ctrl.resume_sequence(cables_confirmed=True)
+    rig.ctrl.connect_scanner()
+    rig.scanner.never_ends = True
+    with pytest.raises(StateConflictError):  # old scan is still rotating
+        rig.ctrl.resume_sequence(cables_confirmed=True)
+    rig.scanner.never_ends = False
+    wait_until(lambda: rig.scanner.read_status().active, lambda active: not active)
+    rig.ctrl.resume_sequence(cables_confirmed=True)
+    rig.wait(SequenceState.COMPLETED)
+
+    wait_until(lambda: len(rig.rows("sequence.csv")), lambda n: n == 2)
+    names = [row["scan_name"] for row in rig.rows("scans.csv")]
+    assert [name[-7:] for name in names] == ["s000_a1", "s000_a2", "s001_a1"]
+    assert [row["scan_id"] for row in rig.rows("sequence.csv")] == names[1:]
+
+
+def test_blocked_scanner_pauses_by_watchdog(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    release = threading.Event()
+    monkeypatch.setattr(rig.scanner, "start_scan", lambda *args: release.wait(5.0))
+    monkeypatch.setattr(rig.runner, "overdue", lambda job: not job.finished)
+    try:
+        rig.start()
+        rig.wait(SequenceState.PAUSED)
+        with pytest.raises(StateConflictError):
+            rig.ctrl.resume_sequence(cables_confirmed=True)
+    finally:
+        release.set()
+
+
+@pytest.mark.parametrize("stop_name", ["emergency_stop", "abort_sequence", "stop_stage"])
+def test_operator_stop_ends_scan_and_run(rig: Rig, stop_name: str) -> None:
+    rig.scanner.scan_duration_s = 0.3
+    rig.start()
+    rig.wait_phase("SCANNING")
+    getattr(rig.ctrl, stop_name)()
+    rig.wait_phase("ABORTED")
+    time.sleep(0.4)
+    expected = "FAULT_LATCHED" if stop_name == "emergency_stop" else "IDLE"
+    assert rig.ctrl.get_status()["sequence_state"] == expected
+    assert rig.scanner.stop_count == 1
+    assert rig.stage.moves == [0.0]
+    assert [row["scan_status"] for row in rig.rows("scans.csv")] == ["ABORTED"]
+    assert [row["step_status"] for row in rig.rows("sequence.csv")] == ["ABORTED"]
+
+
+def test_beam_loss_during_scan_stops_scanner(rig: Rig) -> None:
+    rig.scanner.scan_duration_s = 0.4
+    rig.start()
+    rig.wait_phase("SCANNING")
+    rig.stage.inject_beam_loss(True)
+    status = rig.wait(SequenceState.FAULT_LATCHED)
+    assert status["fault_state"] == FaultState.BEAM_LOST.value
+    rig.wait_phase("ABORTED")
+
+
+def test_beam_loss_ends_paused_run(rig: Rig) -> None:
+    rig.scanner.copy_fails = True
+    rig.start()
+    rig.wait(SequenceState.PAUSED)
+    rig.stage.inject_beam_loss(True)
+    rig.wait(SequenceState.FAULT_LATCHED)
+
+
+def test_stop_directly_before_scan_start_prevents_scan(rig: Rig) -> None:
+    original = rig.ctrl._start_scan
+    done = threading.Event()
+
+    def stop_first(*args: Any) -> None:
+        rig.ctrl.emergency_stop()
+        original(*args)
+        done.set()
+
+    rig.ctrl._start_scan = stop_first  # type: ignore[method-assign]
+    rig.start()
+    assert done.wait(5.0)
+    time.sleep(0.05)
+    assert rig.scanner.started_scans == []
+    assert rig.ctrl.get_status()["sequence_state"] == "FAULT_LATCHED"
+
+
+def test_start_requirements(rig: Rig) -> None:
+    invalid: List[Dict[str, Any]] = [
+        {"cables_confirmed": False},
+        {"scan_repetitions": 0},
+        {"scan_repetitions": 21},
+        {"scan_repetitions": None},
+        {"scan_settings": None},
+        {"scan_settings": {**SETTINGS, "hz_from_deg": 90, "hz_to_deg": 10}},
+        {"scan_settings": {**SETTINGS, "v_to_deg": None}},
+    ]
+    for overrides in invalid:
+        with pytest.raises(ValidationError):
+            rig.start(**overrides)
+    with pytest.raises(StateConflictError):
+        rig.start(scan_settings={**SETTINGS, "resolution": "unbekannt"})
+    rig.ctrl.disconnect_scanner()
+    with pytest.raises(StateConflictError):
+        rig.start()
+    assert rig.ctrl.get_status()["sequence_state"] == "IDLE"
+    assert list(rig.data_dir.rglob("sequence.csv")) == []
+
+
+def test_manual_run_is_unchanged(rig: Rig) -> None:
+    rig.start(auto_scan=False, cables_confirmed=False, scan_settings=None)
+    for done in (0, 1):
+        wait_until(
+            rig.ctrl.get_status,
+            lambda s: (
+                s["sequence_state"] == "READY_FOR_TLS" and len(s["recent_steps"]) == done  # noqa: B023
+            ),
+        )
+        rig.ctrl.confirm_scan(f"hand-{done}")
+    rig.wait(SequenceState.COMPLETED)
+    assert rig.scanner.started_scans == []
+    assert list(rig.data_dir.rglob("scans.csv")) == []
+
+
+def test_confirm_scan_is_rejected_in_automatic_run(rig: Rig) -> None:
+    rig.scanner.scan_duration_s = 0.3
+    rig.start()
+    rig.wait(SequenceState.READY_FOR_TLS)
+    with pytest.raises(StateConflictError):
+        rig.ctrl.confirm_scan("hand")
+
+
+def test_sequence_loop_error_stops_stage_and_latches(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken_write(*args: Any) -> None:
+        raise PermissionError("sequence.csv ist gesperrt")
+
+    monkeypatch.setattr("ifm_bridge.storage.RunStorage.append_step", broken_write)
+    rig.start()
+    status = rig.wait(SequenceState.FAULT_LATCHED)
+    time.sleep(0.05)
+    assert "gesperrt" in status["fault_detail"]
+    assert rig.stage.moves == [0.0]
+    assert all(thread.is_alive() for thread in rig.ctrl._threads)
+
+
+def test_api_routes_and_scanner_mode(tmp_path: Path) -> None:
+    config: Dict[str, Any] = {
+        "data_dir": str(tmp_path / "data"),
+        "interferometer_mode": "mock",
+        "stage_mode": "mock",
+        "env_mode": "mock",
+        "soft_limits_mm": [0.0, 4500.0],
+        "default_steps_mm": [0.0],
+    }
+    assert build_controller_from_config(config).get_status()["scanner"]["mode"] == "manual"
+    with pytest.raises(ValueError):
+        build_controller_from_config({**config, "scanner_mode": "zf"})
+
+    config["scanner_mode"] = "mock"
+    ctrl = build_controller_from_config(config)
+    config_path = tmp_path / "config.json"
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+    server = create_server(config, ctrl, session_token="t", port=0, config_path=config_path)
+    ctrl.start()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def post(path: str, payload: Optional[Dict[str, Any]] = None) -> Any:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_address[1]}{path}",
+            data=json.dumps(payload or {}).encode(),
+            headers={"Authorization": "Bearer t", "Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=5.0) as response:
+                return response.status, json.loads(response.read())
+        except urllib.error.HTTPError as err:
+            return err.code, json.loads(err.read())
+
+    try:
+        assert post("/api/scanner/connect")[1]["scanner"]["connected"] is True
+        assert post("/api/scanner/disconnect")[1]["scanner"]["connected"] is False
+        assert post("/api/sequence/resume", {"cables_confirmed": "true"})[0] == 400
+        assert post("/api/sequence/resume", {"cables_confirmed": True})[0] == 409
+        assert post("/api/settings", {"scanner_mode": "zf"})[0] == 400
+        assert post("/api/settings", {"scanner_mode": "manual"})[1]["scanner"]["mode"] == "manual"
+        assert post("/api/scanner/connect")[0] == 409
+    finally:
+        server.shutdown()
+        server.server_close()
+        server.controller.stop()
+
+
+def test_default_scan_settings_are_valid() -> None:
+    assert ScanSettings.from_payload(SETTINGS) == ScanSettings("high", "normal")

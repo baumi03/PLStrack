@@ -21,10 +21,11 @@ Steuerungs-, Sicherheits- und Protokollierungs-Bridge (`ifm_bridge`) für das He
 
 1. **Primäre Sicherheitsinstanz:** Der physische **Hardware-Not-Aus** am Antrieb muss vor jeder Software-Fahrt getestet sein und während aller Fahrten in Griffweite bleiben.
 2. **Endschalter-Autonomie (`OQ3`):** Vor dem ersten automatisierten Fahrbefehl ist nachzuweisen, ob die Endschalter autonom im Motor-Controller greifen. Falls nicht: ausschließlich unter permanenter Sichtaufsicht fahren.
-3. **Verbindlicher Bahnmitte-Stopp-Test ($4{,}0\,\text{m}$):** Vor der ersten vollständigen $0\text{–}7{,}8\,\text{m}$-Sequenz muss der Software-STOP (`NOT-HALT` / `Esc`) in Bahnmitte ($\approx 4{,}0\,\text{m}$) bei ausreichend Bremsreserve verifiziert werden (Ziel-Auslösezeit $< 100\,\text{ms}$ ab HTTP-Eingang bis Abschluss des seriellen Schreibaufrufs).
-4. **Software-Soft-Limits & Reserve:** Der nutzbare Verfahrbereich ist auf **$0{,}0\text{–}7{,}8\,\text{m}$** (`soft_limits_mm: [0.0, 7800.0]`) begrenzt ($0{,}2\,\text{m}$ Reserve für Schlittenlänge und Endschalter-Anlauf).
+3. **Verbindlicher Bahnmitte-Stopp-Test ($\approx 2{,}2\,\text{m}$):** Vor der ersten vollständigen $0\text{–}4{,}5\,\text{m}$-Sequenz muss der Software-STOP (roter `STOP`-Knopf) in Bahnmitte ($\approx 2{,}2\,\text{m}$) bei ausreichend Bremsreserve verifiziert werden (Ziel-Auslösezeit $< 100\,\text{ms}$ ab HTTP-Eingang bis Abschluss des seriellen Schreibaufrufs).
+4. **Software-Soft-Limits:** Der nutzbare Verfahrbereich ist auf **$0{,}0\text{–}4{,}5\,\text{m}$** (`soft_limits_mm: [0.0, 4500.0]`) begrenzt. Das ist die Grenze des Tisches.
 5. **Aufwärmzeit & Strahlverlust-Sperre:** Der 5519A-HeNe-Laser benötigt mindestens **$15\,\text{min}$ Aufwärmzeit** (Pre-Run-Checkliste). Jeder Strahlverlust während einer aktiven Messreihe rastet `FAULT_LATCHED` (`BEAM_LOST`) ein und stoppt den Antrieb sofort. In `IDLE` bleibt manuelles Freifahren (`Home` / `Jog` / `Move`) ohne Strahl möglich; Nullung und Sequenzstart sind ohne gültigen Strahl gesperrt.
-6. **Tastatur-Sicherheit:** `Esc` löst den Software-Stopp **nur** aus, wenn kein Eingabefeld (`<input>`, `<textarea>`, `<select>`) fokussiert ist. Die Leertaste (`Space`) ist **niemals** als globaler Stopp-Hotkey belegt.
+6. **Kein Stopp per Tastatur:** Weder `Esc` noch die Leertaste lösen einen Stopp aus. Den `STOP`-Knopf oder den Hardware-Not-Aus benutzen.
+7. **Automatische Scans:** Vor jeder automatischen Messreihe und vor jedem Fortsetzen nach einer Pause bestätigen, dass die Kabel am drehenden Scankopf frei sind. Während der Reihe bleibt eine Person im Raum. Scanner- und Kopierfehler pausieren die Reihe, alle anderen Fehler beenden sie.
 
 ---
 

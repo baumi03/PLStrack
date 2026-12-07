@@ -41,6 +41,21 @@ CSV_COLUMNS: List[str] = [
 ]
 
 
+SCAN_CSV_COLUMNS: List[str] = [
+    "step_idx",
+    "scan_name",
+    "scan_status",
+    "standstill_confirmed",
+    "remote_path",
+    "local_file",
+    "size_bytes",
+    "sha256",
+    "started_utc",
+    "ended_utc",
+    "detail",
+]
+
+
 class RingBufferLogHandler(logging.Handler):
     """Thread-safe in-memory ring buffer storing recent log lines for the UI console."""
 
@@ -309,6 +324,9 @@ class RunStorage:
         self.run_id = run_id
         self.metadata_path = run_dir / "metadata.json"
         self.csv_path = run_dir / "sequence.csv"
+        # Only created for automatic scans; sequence.csv keeps its format.
+        self.scans_csv_path = run_dir / "scans.csv"
+        self.scans_dir = run_dir / "scans"
         self._lock = threading.Lock()
 
     @classmethod
@@ -324,6 +342,7 @@ class RunStorage:
         calibration_ref_id: Optional[str] = None,
         run_id: Optional[str] = None,
         git_commit: Optional[str] = None,
+        scanner_metadata: Optional[Dict[str, Any]] = None,
     ) -> RunStorage:
         """Create a brand-new run folder; raises FileExistsError if it already exists."""
         resolved_run_id = run_id if run_id is not None else make_run_id(target_color)
@@ -356,6 +375,8 @@ class RunStorage:
             "operator": operator.strip(),
             "git_commit": resolved_commit,
         }
+        if scanner_metadata is not None:
+            metadata["scanner"] = scanner_metadata
 
         storage = cls(run_dir=run_dir, run_id=resolved_run_id)
         storage.metadata_path.write_text(
@@ -380,4 +401,17 @@ class RunStorage:
             with self.csv_path.open("a", newline="", encoding="utf-8") as handle:
                 writer = csv.writer(handle)
                 writer.writerow(formatted)
+                handle.flush()
+
+    def append_scan(self, row: Dict[str, Any]) -> None:
+        """Append one scan attempt (successful or not) to scans.csv."""
+        with self._lock:
+            is_new = not self.scans_csv_path.exists()
+            with self.scans_csv_path.open("a", newline="", encoding="utf-8") as handle:
+                writer = csv.writer(handle)
+                if is_new:
+                    writer.writerow(SCAN_CSV_COLUMNS)
+                writer.writerow(
+                    ["" if row.get(col) is None else row[col] for col in SCAN_CSV_COLUMNS]
+                )
                 handle.flush()

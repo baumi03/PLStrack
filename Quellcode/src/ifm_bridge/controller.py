@@ -8,6 +8,7 @@ import threading
 import time
 from collections import deque
 from contextlib import contextmanager
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Deque, Dict, Iterator, List, Optional
 
@@ -24,6 +25,7 @@ from ifm_bridge.hal import (
     StageStatus,
     utc_now_iso,
 )
+from ifm_bridge.scanner import ScanJob, ScannerError, ScanPhase, ScanRunner, ScanSettings
 from ifm_bridge.storage import ManualMeasurementStorage, ProjectManager, RunStorage
 
 _LOGGER = logging.getLogger("ifm_bridge.controller")
@@ -35,7 +37,9 @@ ACTIVE_SEQUENCE_STATES = {
     SequenceState.SETTLING,
     SequenceState.READY_FOR_TLS,
     SequenceState.POST_SCAN_VERIFY,
+    SequenceState.PAUSED,
 }
+MAX_SCAN_REPETITIONS = 20
 
 
 class ValidationError(ValueError):
@@ -59,14 +63,18 @@ class BridgeController:
         ifm: InterferometerBackend,
         env: EnvironmentBackend,
         stage: StageBackend,
+        scanner: Optional[ScanRunner] = None,
     ) -> None:
         self._config = dict(config)
+        # None = manual scanner operation with confirm_scan()
+        self._scanner = scanner
         self._ifm = ifm
         self._env = env
         self._stage = stage
 
         # IFM I/O and stage I/O never share a lock. The only permitted nesting is
         # _stage_lock -> _state_lock; never acquire _stage_lock while holding _state_lock.
+        # The same applies to the scanner: never call self._scanner holding _state_lock.
         self._ifm_lock = threading.Lock()
         self._stage_lock = threading.Lock()
         self._state_lock = threading.Lock()
@@ -139,6 +147,13 @@ class BridgeController:
         self._awaiting_retry: bool = False
         self._last_drift_mm: Optional[float] = None
         self._recent_steps: List[Dict[str, Any]] = []
+        self._post_result: Optional[tuple] = None
+
+        # Automatic scanning (None = manual confirmation for this run)
+        self._scan_settings: Optional[ScanSettings] = None
+        self._scan_requested: bool = False
+        self._scan_attempt: int = 1
+        self._pause_reason: str = ""
 
         # Project management (each project owns its own raw/runs & raw/manual tree)
         self._project_manager = ProjectManager(Path(self._config["data_dir"]))
@@ -247,6 +262,9 @@ class BridgeController:
                 self._stage.disconnect()
         except Exception as exc:  # pragma: no cover - defensive shutdown
             _LOGGER.warning("Error during stage shutdown: %s", exc)
+
+        if self._scanner is not None:
+            self._scanner.shutdown()
 
         try:
             with self._ifm_lock:
@@ -436,6 +454,95 @@ class BridgeController:
         self._beam_strength_min_pct = None
         self._awaiting_retry = False
         self._last_drift_mm = None
+        self._post_result = None
+        self._scan_settings = None
+        self._scan_requested = False
+        self._scan_attempt = 1
+        self._pause_reason = ""
+
+    def _stop_scanner(self) -> None:
+        """Request a scan stop without waiting; always called after the stage STOP."""
+        if self._scanner is not None:
+            self._scanner.request_stop()
+
+    def _restart_step_locked(self) -> None:
+        """Repeat the current step from SETTLING (under ``_state_lock``)."""
+        self._awaiting_retry = False
+        self._current_scan_id = None
+        self._ifm_pre_mm = None
+        self._settle_sigma_measured_mm = None
+        self._env_pre = None
+        self._timestamp_pre_utc = None
+        self._post_result = None
+        self._scan_requested = False
+        self._scan_attempt += 1
+        self._pause_reason = ""
+        self._settle_window.clear()
+        self._settle_last_seq = self._ifm_sample_seq
+        self._state_entered_monotonic = time.monotonic()
+        self._sequence_state = SequenceState.SETTLING
+
+    def _enter_post_scan_locked(self) -> None:
+        self._post_window.clear()
+        self._post_result = None
+        self._post_last_seq = self._ifm_sample_seq
+        self._awaiting_retry = False
+        self._state_entered_monotonic = time.monotonic()
+        self._sequence_state = SequenceState.POST_SCAN_VERIFY
+
+    def _pause_locked(self, reason: str) -> None:
+        self._pause_reason = reason
+        self._state_entered_monotonic = time.monotonic()
+        self._sequence_state = SequenceState.PAUSED
+        _LOGGER.error("Sequence paused: %s", reason)
+
+    def _start_scan(
+        self,
+        scan_name: str,
+        step_idx: int,
+        settings: ScanSettings,
+        storage: RunStorage,
+        motion_generation: int,
+    ) -> None:
+        assert self._scanner is not None
+
+        def record(job: ScanJob) -> None:
+            storage.append_scan(
+                {
+                    "step_idx": job.step_idx,
+                    "scan_name": job.scan_name,
+                    "scan_status": job.phase.value,
+                    "standstill_confirmed": job.standstill_confirmed,
+                    "remote_path": job.remote_path,
+                    "local_file": job.local_file,
+                    "size_bytes": job.size_bytes,
+                    "sha256": job.sha256,
+                    "started_utc": job.started_utc,
+                    "ended_utc": job.ended_utc,
+                    "detail": job.detail,
+                }
+            )
+
+        try:
+            started = self._scanner.start(
+                scan_name=scan_name,
+                step_idx=step_idx,
+                settings=settings,
+                target_dir=storage.scans_dir,
+                permitted=lambda: self._motion_permitted(motion_generation),
+                on_finished=record,
+            )
+            reason = "Scanstart durch STOP verworfen"
+        except ScannerError as exc:
+            started = False
+            reason = str(exc)
+        if not started:
+            with self._state_lock:
+                if (
+                    self._sequence_state == SequenceState.READY_FOR_TLS
+                    and self._current_scan_id == scan_name
+                ):
+                    self._pause_locked(reason)
 
     def _latch_fault(
         self,
@@ -477,6 +584,7 @@ class BridgeController:
                 self._fault_detail = detail
                 self._clear_active_run_locked()
 
+        self._stop_scanner()
         if storage_ref is not None and aborted_row is not None:
             storage_ref.append_step(aborted_row)
         _LOGGER.error("Fault latched (%s): %s", fault_state.value, detail)
@@ -569,7 +677,7 @@ class BridgeController:
             except Exception as exc:
                 with self._state_lock:
                     self._stage_connected = False
-                self._latch_fault(FaultState.COMM_ERROR, f"Stage read failed: {exc}", False)
+                self._latch_fault(FaultState.COMM_ERROR, f"Stage read failed: {exc}", True)
                 self._stop_event.wait(interval)
                 continue
 
@@ -610,7 +718,17 @@ class BridgeController:
     def _sequence_loop(self) -> None:
         tick = min(0.02, 0.5 / max(1.0, self._ifm_poll_hz))
         while not self._stop_event.is_set():
-            self._step_sequence_machine()
+            try:
+                self._step_sequence_machine()
+            except Exception as exc:
+                # The loop also carries the watchdogs and must therefore never end.
+                _LOGGER.exception("Sequence step failed")
+                try:
+                    self._latch_fault(
+                        FaultState.COMM_ERROR, f"Ablaufsteuerung: {exc}", stop_stage=True
+                    )
+                except Exception:
+                    _LOGGER.exception("Fault record could not be written")
             self._stop_event.wait(tick)
 
     def _step_sequence_machine(self) -> None:
@@ -620,6 +738,11 @@ class BridgeController:
         motion_timeout_s = 0.0
         post_row: Optional[Dict[str, Any]] = None
         post_storage: Optional[RunStorage] = None
+        scan_request: Optional[tuple] = None
+
+        # Scanner locks are taken before _state_lock is held (see lock order).
+        job = self._scanner.snapshot() if self._scanner is not None else ScanJob()
+        job_overdue = self._scanner is not None and self._scanner.overdue(job)
 
         with self._state_lock:
             state = self._sequence_state
@@ -680,85 +803,142 @@ class BridgeController:
                             self._state_entered_monotonic = now
                             self._sequence_state = SequenceState.READY_FOR_TLS
 
-            elif state == SequenceState.POST_SCAN_VERIFY and not self._awaiting_retry:
-                if now - self._state_entered_monotonic > self._settle_timeout_s:
-                    action = "TIMEOUT_SETTLE"
-                elif ifm is not None and env is not None and seq > self._post_last_seq:
-                    self._post_last_seq = seq
-                    self._post_window.append(ifm.distance_mm)
-                    if len(self._post_window) == self._settle_window_size:
-                        ifm_post_mm = sum(self._post_window) / len(self._post_window)
-                        ifm_pre_mm = (
-                            self._ifm_pre_mm if self._ifm_pre_mm is not None else ifm_post_mm
-                        )
-                        drift_mm = ifm_post_mm - ifm_pre_mm
-                        beam_min = (
-                            self._beam_strength_min_pct
-                            if self._beam_strength_min_pct is not None
-                            else ifm.beam_strength_pct
-                        )
-                        is_invalid = abs(drift_mm) > self._max_drift_mm
-                        post_storage = self._run_storage
-                        post_row = {
-                            "step_idx": self._current_step_idx,
-                            "run_id": self._run_storage.run_id if self._run_storage else "",
-                            "target_id": self._active_target_id or "",
-                            "scan_id": self._current_scan_id or "",
-                            "nominal_pos_mm": self._steps_mm[self._current_step_idx],
-                            "stage_reported_pos_mm": (
-                                self._stage_reported_pos_mm
-                                if self._stage_reported_pos_mm is not None
-                                else (stage.position_mm if stage is not None else None)
-                            ),
-                            "ifm_pre_mm": ifm_pre_mm,
-                            "ifm_post_mm": ifm_post_mm,
-                            "ifm_delta_drift_mm": drift_mm,
-                            "settle_sigma_mm": self._settle_sigma_measured_mm,
-                            "temp_pre_c": self._env_pre.temp_c if self._env_pre else None,
-                            "pressure_pre_hpa": (
-                                self._env_pre.pressure_hpa if self._env_pre else None
-                            ),
-                            "rh_pre_pct": self._env_pre.rh_pct if self._env_pre else None,
-                            "n_air_pre": self._env_pre.n_air if self._env_pre else None,
-                            "temp_post_c": env.temp_c,
-                            "pressure_post_hpa": env.pressure_hpa,
-                            "rh_post_pct": env.rh_pct,
-                            "n_air_post": env.n_air,
-                            "beam_strength_min_pct": beam_min,
-                            "step_status": "INVALID" if is_invalid else "OK",
-                            "timestamp_pre_utc": self._timestamp_pre_utc or "",
-                            "timestamp_post_utc": utc_now_iso(),
-                        }
-                        self._recent_steps.append(post_row)
-                        self._recent_steps = self._recent_steps[-50:]
-                        self._last_drift_mm = drift_mm
+            elif (
+                state in (SequenceState.READY_FOR_TLS, SequenceState.POST_SCAN_VERIFY)
+                and self._scan_requested
+                and not self._awaiting_retry
+                and job.scan_name == self._current_scan_id
+                and (job_overdue or job.phase in (ScanPhase.FAILED, ScanPhase.ABORTED))
+            ):
+                self._pause_locked(
+                    "Scanner antwortet nicht innerhalb des Zeitlimits – Zustand unbekannt"
+                    if job_overdue
+                    else job.detail
+                )
+                if job_overdue:
+                    action = "STOP_SCANNER"
 
-                        if is_invalid:
-                            self._awaiting_retry = True
+            elif state == SequenceState.READY_FOR_TLS and self._scan_settings is not None:
+                if not self._scan_requested and self._run_storage is not None:
+                    self._scan_requested = True
+                    # Simulated scans must be recognizable in sequence.csv as well.
+                    prefix = "SIM_" if self._scanner and self._scanner.mode == "mock" else ""
+                    self._current_scan_id = (
+                        f"{prefix}{self._run_storage.run_id}_s{self._current_step_idx:03d}"
+                        f"_a{self._scan_attempt}"
+                    )
+                    scan_request = (
+                        self._current_scan_id,
+                        self._current_step_idx,
+                        self._scan_settings,
+                        self._run_storage,
+                        motion_generation,
+                    )
+                elif job.scan_name == self._current_scan_id and job.phase in (
+                    ScanPhase.COPYING,
+                    ScanPhase.DONE,
+                ):
+                    # Scan ended, standstill confirmed: measure now, copy in parallel.
+                    self._enter_post_scan_locked()
+
+            elif state == SequenceState.POST_SCAN_VERIFY and not self._awaiting_retry:
+                if self._post_result is None:
+                    if now - self._state_entered_monotonic > self._settle_timeout_s:
+                        action = "TIMEOUT_SETTLE"
+                    elif ifm is not None and env is not None and seq > self._post_last_seq:
+                        self._post_last_seq = seq
+                        self._post_window.append(ifm.distance_mm)
+                        if len(self._post_window) == self._settle_window_size:
+                            self._post_result = (
+                                sum(self._post_window) / len(self._post_window),
+                                env,
+                                utc_now_iso(),
+                            )
+                # Automatic scans: move on only with a copied and verified file.
+                scan_ready = self._scan_settings is None or (
+                    job.scan_name == self._current_scan_id and job.phase == ScanPhase.DONE
+                )
+                if self._post_result is not None and scan_ready and ifm is not None:
+                    ifm_post_mm, env_post, timestamp_post = self._post_result
+                    self._post_result = None
+                    ifm_pre_mm = (
+                        self._ifm_pre_mm if self._ifm_pre_mm is not None else ifm_post_mm
+                    )
+                    drift_mm = ifm_post_mm - ifm_pre_mm
+                    beam_min = (
+                        self._beam_strength_min_pct
+                        if self._beam_strength_min_pct is not None
+                        else ifm.beam_strength_pct
+                    )
+                    is_invalid = abs(drift_mm) > self._max_drift_mm
+                    post_storage = self._run_storage
+                    post_row = {
+                        "step_idx": self._current_step_idx,
+                        "run_id": self._run_storage.run_id if self._run_storage else "",
+                        "target_id": self._active_target_id or "",
+                        "scan_id": self._current_scan_id or "",
+                        "nominal_pos_mm": self._steps_mm[self._current_step_idx],
+                        "stage_reported_pos_mm": (
+                            self._stage_reported_pos_mm
+                            if self._stage_reported_pos_mm is not None
+                            else (stage.position_mm if stage is not None else None)
+                        ),
+                        "ifm_pre_mm": ifm_pre_mm,
+                        "ifm_post_mm": ifm_post_mm,
+                        "ifm_delta_drift_mm": drift_mm,
+                        "settle_sigma_mm": self._settle_sigma_measured_mm,
+                        "temp_pre_c": self._env_pre.temp_c if self._env_pre else None,
+                        "pressure_pre_hpa": (
+                            self._env_pre.pressure_hpa if self._env_pre else None
+                        ),
+                        "rh_pre_pct": self._env_pre.rh_pct if self._env_pre else None,
+                        "n_air_pre": self._env_pre.n_air if self._env_pre else None,
+                        "temp_post_c": env_post.temp_c,
+                        "pressure_post_hpa": env_post.pressure_hpa,
+                        "rh_post_pct": env_post.rh_pct,
+                        "n_air_post": env_post.n_air,
+                        "beam_strength_min_pct": beam_min,
+                        "step_status": "INVALID" if is_invalid else "OK",
+                        "timestamp_pre_utc": self._timestamp_pre_utc or "",
+                        "timestamp_post_utc": timestamp_post,
+                    }
+                    self._recent_steps.append(post_row)
+                    self._recent_steps = self._recent_steps[-50:]
+                    self._last_drift_mm = drift_mm
+
+                    if is_invalid:
+                        self._awaiting_retry = True
+                    else:
+                        self._current_step_idx += 1
+                        self._current_scan_id = None
+                        self._scan_requested = False
+                        self._scan_attempt = 1
+                        self._ifm_pre_mm = None
+                        self._settle_sigma_measured_mm = None
+                        self._env_pre = None
+                        self._timestamp_pre_utc = None
+                        self._beam_strength_min_pct = None
+                        self._stage_reported_pos_mm = None
+                        if self._current_step_idx < len(self._steps_mm):
+                            self._sequence_state = SequenceState.MOVING_TO_STEP
+                            self._state_entered_monotonic = now
+                            target_mm = self._steps_mm[self._current_step_idx]
+                            self._motion_timeout_s = self._move_timeout_locked(target_mm)
+                            action = "MOVE_NEXT"
                         else:
-                            self._current_step_idx += 1
-                            self._current_scan_id = None
-                            self._ifm_pre_mm = None
-                            self._settle_sigma_measured_mm = None
-                            self._env_pre = None
-                            self._timestamp_pre_utc = None
-                            self._beam_strength_min_pct = None
-                            self._stage_reported_pos_mm = None
-                            if self._current_step_idx < len(self._steps_mm):
-                                self._sequence_state = SequenceState.MOVING_TO_STEP
-                                self._state_entered_monotonic = now
-                                target_mm = self._steps_mm[self._current_step_idx]
-                                self._motion_timeout_s = self._move_timeout_locked(target_mm)
-                                action = "MOVE_NEXT"
-                            else:
-                                self._sequence_state = SequenceState.COMPLETED
-                                self._state_entered_monotonic = now
+                            self._sequence_state = SequenceState.COMPLETED
+                            self._state_entered_monotonic = now
 
         # Perform external storage/hardware actions outside _state_lock
         if post_storage is not None and post_row is not None:
             post_storage.append_step(post_row)
 
-        if action == "TIMEOUT_MOVE":
+        if scan_request is not None:
+            self._start_scan(*scan_request)
+
+        if action == "STOP_SCANNER":
+            self._stop_scanner()
+        elif action == "TIMEOUT_MOVE":
             self._latch_fault(
                 FaultState.WATCHDOG_TIMEOUT,
                 f"Stage motion exceeded time limit ({motion_timeout_s:.1f} s)",
@@ -845,8 +1025,12 @@ class BridgeController:
 
     def get_status(self) -> Dict[str, Any]:
         """Return thread-safe snapshot of controller, telemetry, and recent step records."""
+        scanner = self._scanner.to_dict() if self._scanner is not None else {"mode": "manual"}
         with self._state_lock:
+            scanner["automatic_run"] = self._scan_settings is not None
             return {
+                "scanner": scanner,
+                "pause_reason": self._pause_reason,
                 "sequence_state": self._sequence_state.value,
                 "fault_state": self._fault_state.value,
                 "fault_detail": self._fault_detail,
@@ -905,6 +1089,7 @@ class BridgeController:
                 self._fault_detail = detail
                 self._clear_active_run_locked()
 
+        self._stop_scanner()
         if storage_ref is not None and aborted_row is not None:
             storage_ref.append_step(aborted_row)
 
@@ -1082,6 +1267,10 @@ class BridgeController:
         target_id: Optional[str] = None,
         calibration_ref_id: Optional[str] = None,
         steps_mm: Optional[List[float]] = None,
+        auto_scan: bool = False,
+        scan_settings: Optional[Dict[str, Any]] = None,
+        scan_repetitions: int = 1,
+        cables_confirmed: bool = False,
     ) -> Dict[str, Any]:
         """Validate safety checklist & limits, create non-overwritable run, and start HOMING."""
         if checklist_confirmed is not True:
@@ -1108,6 +1297,25 @@ class BridgeController:
                     f"min_tls_distance_mm ({self._min_tls_distance_mm} mm)"
                 )
             validated_steps.append(step_val)
+
+        settings: Optional[ScanSettings] = None
+        if auto_scan:
+            if self._scanner is None:
+                raise ValidationError("Automatischer Scan: Scanner ist auf 'Manuell' eingestellt")
+            if cables_confirmed is not True:
+                raise ValidationError("Kabel am drehenden Scankopf müssen bestätigt werden")
+            if (
+                isinstance(scan_repetitions, bool)
+                or not isinstance(scan_repetitions, int)
+                or not 1 <= scan_repetitions <= MAX_SCAN_REPETITIONS
+            ):
+                raise ValidationError(f"Scans je Position: 1 bis {MAX_SCAN_REPETITIONS}")
+            try:
+                settings = ScanSettings.from_payload(scan_settings)
+            except ValueError as exc:
+                raise ValidationError(str(exc)) from exc
+            # Each repetition is a separate step: the evaluation keeps one row per step_idx.
+            validated_steps = [s for s in validated_steps for _ in range(scan_repetitions)]
 
         with self._state_lock:
             motion_generation = self._motion_generation
@@ -1136,6 +1344,21 @@ class BridgeController:
                 "Cannot start measurement sequence: interferometer beam is invalid or too weak"
             )
 
+        scanner_metadata: Optional[Dict[str, Any]] = None
+        if settings is not None:
+            assert self._scanner is not None
+            try:
+                self._scanner.require_ready(settings)
+            except ScannerError as exc:
+                raise StateConflictError(str(exc)) from exc
+            scanner_metadata = {
+                "mode": self._scanner.mode,
+                "device": self._scanner.to_dict()["info"],
+                "settings": asdict(settings),
+                "repetitions": scan_repetitions,
+                "cables_confirmed_utc": utc_now_iso(),
+            }
+
         try:
             storage = RunStorage.create_run(
                 data_dir=self._active_data_dir(),
@@ -1146,6 +1369,7 @@ class BridgeController:
                 abbe_offset_mm=self._abbe_offset_mm,
                 target_id=target_id,
                 calibration_ref_id=calibration_ref_id,
+                scanner_metadata=scanner_metadata,
             )
         except FileExistsError as exc:
             raise StateConflictError(f"Run directory already exists: {exc}") from exc
@@ -1170,6 +1394,9 @@ class BridgeController:
             self._recent_steps = []
             self._awaiting_retry = False
             self._last_drift_mm = None
+            self._scan_settings = settings
+            self._scan_requested = False
+            self._scan_attempt = 1
             self._homing_issued = False
             self._motion_timeout_s = self._homing_timeout_locked()
             self._sequence_state = SequenceState.HOMING
@@ -1205,12 +1432,10 @@ class BridgeController:
                 raise StateConflictError(
                     f"confirm-scan requires READY_FOR_TLS, got {self._sequence_state.value}"
                 )
+            if self._scan_settings is not None:
+                raise StateConflictError("Automatischer Scan: keine manuelle Bestätigung möglich")
             self._current_scan_id = scan_id.strip()
-            self._post_window.clear()
-            self._post_last_seq = self._ifm_sample_seq
-            self._awaiting_retry = False
-            self._state_entered_monotonic = time.monotonic()
-            self._sequence_state = SequenceState.POST_SCAN_VERIFY
+            self._enter_post_scan_locked()
 
         return self.get_status()
 
@@ -1221,17 +1446,49 @@ class BridgeController:
                 raise StateConflictError(
                     "retry-step is only permitted in POST_SCAN_VERIFY after an INVALID drift check"
                 )
-            self._awaiting_retry = False
-            self._current_scan_id = None
-            self._ifm_pre_mm = None
-            self._settle_sigma_measured_mm = None
-            self._env_pre = None
-            self._timestamp_pre_utc = None
-            self._settle_window.clear()
-            self._settle_last_seq = self._ifm_sample_seq
-            self._state_entered_monotonic = time.monotonic()
-            self._sequence_state = SequenceState.SETTLING
+            self._restart_step_locked()
 
+        return self.get_status()
+
+    def resume_sequence(self, cables_confirmed: bool) -> Dict[str, Any]:
+        """Repeat the current step after a scanner pause; needs a new cable confirmation."""
+        if cables_confirmed is not True:
+            raise ValidationError("Kabel am drehenden Scankopf müssen erneut bestätigt werden")
+        with self._state_lock:
+            if self._sequence_state != SequenceState.PAUSED:
+                raise StateConflictError("Fortsetzen ist nur nach einer Pause möglich")
+            settings = self._scan_settings
+        assert self._scanner is not None
+        try:
+            self._scanner.require_ready(settings)
+        except ScannerError as exc:
+            raise StateConflictError(str(exc)) from exc
+        with self._state_lock:
+            if self._sequence_state != SequenceState.PAUSED:
+                raise StateConflictError("Messreihe wurde inzwischen beendet")
+            self._restart_step_locked()
+        _LOGGER.info("Sequence resumed after operator confirmation")
+        return self.get_status()
+
+    def connect_scanner(self) -> Dict[str, Any]:
+        """Connect the scanner in IDLE or while the run is paused."""
+        return self._scanner_command("connect")
+
+    def disconnect_scanner(self) -> Dict[str, Any]:
+        """Disconnect the scanner in IDLE or while the run is paused."""
+        return self._scanner_command("disconnect")
+
+    def _scanner_command(self, name: str) -> Dict[str, Any]:
+        if self._scanner is None:
+            raise StateConflictError("Scanner ist auf 'Manuell' eingestellt")
+        with self._state_lock:
+            state = self._sequence_state
+            if state in ACTIVE_SEQUENCE_STATES and state != SequenceState.PAUSED:
+                raise StateConflictError("Während einer laufenden Messreihe nicht möglich")
+        try:
+            getattr(self._scanner, name)()
+        except ScannerError as exc:
+            raise HardwareIOError(str(exc)) from exc
         return self.get_status()
 
     def abort_sequence(self) -> Dict[str, Any]:
@@ -1266,6 +1523,7 @@ class BridgeController:
                 self._sequence_state = SequenceState.IDLE
                 self._clear_active_run_locked()
 
+        self._stop_scanner()
         if storage_ref is not None and aborted_row is not None:
             storage_ref.append_step(aborted_row)
 
@@ -1388,7 +1646,21 @@ class BridgeController:
         return self.get_status()
 
     def stop_stage(self) -> Dict[str, Any]:
-        """Halt manual stage motion without latching FAULT_LATCHED (normal Stop button)."""
+        """Halt manual stage motion without latching FAULT_LATCHED (normal Stop button).
+
+        During an automatic run it also ends the run. Otherwise the run would drive on by
+        itself after the current scan, although the operator pressed STOP.
+        """
+        with self._state_lock:
+            automatic_run = (
+                self._scan_settings is not None and self._sequence_state in ACTIVE_SEQUENCE_STATES
+            )
+        if automatic_run:
+            try:
+                return self.abort_sequence()
+            except StateConflictError:
+                pass  # run ended meanwhile: plain stage stop below
+
         with self._stop_interlock():
             try:
                 with self._stage_lock:

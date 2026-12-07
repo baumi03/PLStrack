@@ -36,6 +36,11 @@
           <span class="status-prefix">Motorschiebetisch:</span>
           <span id="stage-status-text">Verbinde…</span>
         </span>
+        <span id="scanner-status-badge" class="badge status-pill badge-neutral" title="Scanner-Status">
+          <span class="status-dot"></span>
+          <span class="status-prefix">Scanner:</span>
+          <span id="scanner-status-text">Manuell</span>
+        </span>
       </div>
     </div>
     <div class="topbar-center">
@@ -64,6 +69,21 @@
       <span id="fault-state-text">–</span> — <span id="fault-detail-text">–</span>
     </div>
     <button id="ack-fault-btn" type="button" class="btn btn-warning">Fehler quittieren</button>
+  </div>
+
+  <div id="pause-banner" class="banner banner-fault hidden" role="alert">
+    <div>
+      <strong>MESSREIHE PAUSIERT:</strong> <span id="pause-reason-text">–</span><br>
+      Der Schlitten steht. Scanner prüfen und bei Bedarf neu verbinden. „Fortsetzen“ wiederholt den Scan an dieser Position.
+      <label class="check-line">
+        <input id="resume-cables-check" type="checkbox">
+        Kabel am drehenden Scankopf sind erneut geprüft und frei.
+      </label>
+    </div>
+    <div class="btn-row-compact">
+      <button id="pause-connect-btn" type="button" class="btn btn-secondary">Scanner verbinden</button>
+      <button id="resume-seq-btn" type="button" class="btn btn-warning">Fortsetzen</button>
+    </div>
   </div>
 
   <div id="feedback-bar" class="feedback hidden" role="status"></div>
@@ -159,7 +179,7 @@
           <div class="subpanel-title">Position anfahren (Move)</div>
           <div class="inline-controls">
             <label for="move-target-input">Ziel [mm]</label>
-            <input id="move-target-input" type="number" step="0.1" min="0" max="7800" value="0.0">
+            <input id="move-target-input" type="number" step="0.1" min="0" max="4500" value="0.0">
             <label for="speed-input">v [mm/s]</label>
             <input id="speed-input" type="number" step="1" min="1" max="500" value="10.0">
             <button id="move-btn" type="button" class="btn btn-primary" data-idle-only="1">Anfahren</button>
@@ -254,8 +274,8 @@
 
       <div class="seq-steps-row">
         <div class="steps-input-wrap">
-          <label for="steps-input">Sollpositionen [mm] (kommagetrennt, 0–7800 mm)</label>
-          <textarea id="steps-input" rows="2">0, 500, 1000, 1500, 2000, 2500, 3000, 3500, 4000, 4500, 5000, 5500, 6000, 6500, 7000, 7500</textarea>
+          <label for="steps-input">Sollpositionen [mm] (kommagetrennt, <span id="steps-range">0–4500</span> mm)</label>
+          <textarea id="steps-input" rows="2">0, 500, 1000, 1500, 2000, 2500, 3000, 3500, 4000, 4500</textarea>
         </div>
         <div class="seq-actions">
           <button id="seq-start-btn" type="button" class="btn btn-success btn-lg" data-idle-only="1">Messreihe starten</button>
@@ -264,10 +284,37 @@
         </div>
       </div>
 
+      <div id="auto-scan-panel" class="subpanel auto-scan hidden">
+        <div class="auto-scan-head">
+          <label class="check-line">
+            <input id="auto-scan-check" type="checkbox">
+            <strong>Scanner automatisch steuern</strong>
+          </label>
+          <span id="scanner-sim-tag" class="badge badge-warn hidden">SIMULATION – keine echten Scans</span>
+          <button id="scanner-connect-btn" type="button" class="btn btn-secondary btn-sm">Scanner verbinden</button>
+        </div>
+        <div id="auto-scan-options" class="hidden">
+          <div class="auto-scan-grid">
+            <div><label for="scan-resolution">Auflösung</label><select id="scan-resolution"></select></div>
+            <div><label for="scan-quality">Qualität</label><select id="scan-quality"></select></div>
+            <div><label for="scan-hz-from">Horizontal von [°]</label><input id="scan-hz-from" type="number" min="0" max="181" step="1" value="0"></div>
+            <div><label for="scan-hz-to">Horizontal bis [°]</label><input id="scan-hz-to" type="number" min="0" max="181" step="1" value="181"></div>
+            <div><label for="scan-v-from">Vertikal von [°]</label><input id="scan-v-from" type="number" min="0" max="360" step="1" value="20"></div>
+            <div><label for="scan-v-to">Vertikal bis [°]</label><input id="scan-v-to" type="number" min="0" max="360" step="1" value="340"></div>
+            <div><label for="scan-repetitions">Scans je Position</label><input id="scan-repetitions" type="number" min="1" max="20" step="1" value="1"></div>
+          </div>
+          <label class="check-line">
+            <input id="cables-check" type="checkbox">
+            Kabel am drehenden Scankopf sind frei, der Not-Aus ist in Griffweite und eine Person bleibt im Raum.
+          </label>
+        </div>
+      </div>
+
       <hr class="panel-divider">
 
       <div class="tls-bar">
-        <div class="scan-box">
+        <div id="auto-scan-progress" class="hidden"><strong>Automatischer Scan:</strong> <span id="auto-scan-progress-text">–</span></div>
+        <div id="manual-scan-box" class="scan-box">
           <label for="scan-id-input"><strong>TLS Scan-ID:</strong></label>
           <input id="scan-id-input" type="text" placeholder="z. B. SCAN_001">
           <button id="confirm-scan-btn" type="button" class="btn btn-primary">Scan bestätigen</button>
@@ -389,6 +436,13 @@
           </select>
         </div>
         <div>
+          <label for="set-scanner-mode">Scanner-Modus</label>
+          <select id="set-scanner-mode">
+            <option value="manual">Manuell (Scan bestätigen)</option>
+            <option value="mock">Mock (Simulation)</option>
+          </select>
+        </div>
+        <div>
           <label for="set-serial-port">Motor COM-Port</label>
           <div class="com-row">
             <select id="set-serial-port"></select>
@@ -427,7 +481,7 @@
         </div>
         <div>
           <label for="set-soft-max">Soft-Limit Max [mm]</label>
-          <input id="set-soft-max" type="number" step="10" value="7800.0">
+          <input id="set-soft-max" type="number" step="10" value="4500.0">
         </div>
       </div>
 

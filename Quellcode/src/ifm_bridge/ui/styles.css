@@ -795,6 +795,52 @@ body.large-readout .kpi {
   min-width: 220px;
 }
 
+/* Automatic scanning */
+.auto-scan { margin-top: 0.75rem; }
+
+.auto-scan-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.auto-scan-head .btn { margin-left: auto; }
+
+.auto-scan-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 0.65rem;
+  margin: 0.65rem 0;
+}
+
+.auto-scan-grid label {
+  display: block;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 0.2rem;
+}
+
+.auto-scan-grid input,
+.auto-scan-grid select { width: 100%; }
+
+.check-line {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  cursor: pointer;
+}
+
+.banner .check-line { margin-top: 0.4rem; }
+
+.check-line input[type="checkbox"] {
+  width: 1.1rem;
+  height: 1.1rem;
+  flex: none;
+  accent-color: var(--primary);
+}
+
 /* Inputs & Buttons */
 input[type="text"],
 input[type="number"],

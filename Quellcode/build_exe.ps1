@@ -89,6 +89,7 @@ except Exception:
         interferometer_mode = "e1735a"
         stage_mode = "phytron"
         env_mode = "static"
+        scanner_mode = "manual"
         e1735a_dll_path = "E1735A.DLL"
         e1735a_device_index = 0
         e1735a_wavelength_nm = 632.991374
@@ -114,13 +115,13 @@ except Exception:
         min_beam_strength_pct = 50.0
         ifm_poll_hz = 20.0
         stage_poll_hz = 10.0
-        soft_limits_mm = @(0.0, 7800.0)
+        soft_limits_mm = @(0.0, 4500.0)
         target_tolerance_mm = 0.25
         default_speed_mm_s = 10.0
         jog_step_mm = 10.0
         tls_origin_to_stage_zero_mm = 2000.0
         min_tls_distance_mm = 1500.0
-        default_steps_mm = @(0.0, 500.0, 1000.0, 1500.0, 2000.0, 2500.0, 3000.0, 3500.0, 4000.0, 4500.0, 5000.0, 5500.0, 6000.0, 6500.0, 7000.0, 7500.0)
+        default_steps_mm = @(0.0, 500.0, 1000.0, 1500.0, 2000.0, 2500.0, 3000.0, 3500.0, 4000.0, 4500.0)
         settle_window_size = 10
         settle_sigma_mm = 0.005
         settle_timeout_s = 15.0

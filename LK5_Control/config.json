@@ -18,13 +18,7 @@
     3000,
     3500,
     4000,
-    4500,
-    5000,
-    5500,
-    6000,
-    6500,
-    7000,
-    7500
+    4500
   ],
   "target_tolerance_mm": 0.25,
   "phytron_mm_per_step": 0.00549863,
@@ -59,6 +53,7 @@
   "os_path": "path_a_win11",
   "env_pressure_hpa": 1013.25,
   "env_mode": "static",
+  "scanner_mode": "manual",
   "wut_host": "169.254.10.11",
   "default_speed_mm_s": 10,
   "e1735a_deadpath_mm": 50,

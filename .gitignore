@@ -20,3 +20,8 @@ LK5_Control/logs/
 # OS / Editor
 .DS_Store
 Thumbs.db
+
+# Scan files (large) and proprietary Z+F / PLSmon binaries
+Messdaten/**/scans/
+*.zfs
+PLSMon*.exe

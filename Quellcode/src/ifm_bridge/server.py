@@ -31,6 +31,7 @@ from ifm_bridge.controller import (
     ValidationError,
 )
 from ifm_bridge.hal import EnvironmentBackend, InterferometerBackend, MockBackend, StageBackend
+from ifm_bridge.scanner import MockScannerBackend, ScanRunner
 from ifm_bridge.storage import configure_logging, get_recent_log_lines
 
 _LOGGER = logging.getLogger("ifm_bridge.server")
@@ -221,16 +222,27 @@ class BridgeRequestHandler(BaseHTTPRequestHandler):
 
         self._send_error_json(HTTPStatus.NOT_FOUND, "not_found", f"Unknown route {path}")
 
+    def _discard_body(self) -> None:
+        """Read an unused body; closing with unread data makes Windows reset the connection."""
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            return
+        if 0 < length <= 1024 * 1024:
+            self.rfile.read(length)
+
     def do_POST(self) -> None:
         srv: BridgeHTTPServer = self.server  # type: ignore[assignment]
         parsed = urlparse(self.path)
         path = parsed.path
 
         if not path.startswith("/api/"):
+            self._discard_body()
             self._send_error_json(HTTPStatus.NOT_FOUND, "not_found", f"Unknown route {path}")
             return
 
         if not self._is_authorized():
+            self._discard_body()
             self._send_error_json(
                 HTTPStatus.UNAUTHORIZED,
                 "unauthorized",
@@ -331,7 +343,17 @@ class BridgeRequestHandler(BaseHTTPRequestHandler):
                 target_id=payload.get("target_id"),
                 calibration_ref_id=payload.get("calibration_ref_id"),
                 steps_mm=payload.get("steps_mm"),
+                auto_scan=payload.get("auto_scan") is True,
+                scan_settings=payload.get("scan_settings"),
+                scan_repetitions=payload.get("scan_repetitions", 1),
+                cables_confirmed=payload.get("cables_confirmed") is True,
             )
+        if path == "/api/sequence/resume":
+            return ctrl.resume_sequence(cables_confirmed=payload.get("cables_confirmed") is True)
+        if path == "/api/scanner/connect":
+            return ctrl.connect_scanner()
+        if path == "/api/scanner/disconnect":
+            return ctrl.disconnect_scanner()
         if path == "/api/sequence/confirm-scan":
             return ctrl.confirm_scan(scan_id=payload.get("scan_id", ""))
         if path == "/api/sequence/retry-step":
@@ -386,6 +408,7 @@ _EDITABLE_SETTING_KEYS = (
     "interferometer_mode",
     "stage_mode",
     "env_mode",
+    "scanner_mode",
     "serial_port",
     "baudrate",
     "e1735a_laser_sense",
@@ -428,6 +451,9 @@ def _apply_settings(srv: BridgeHTTPServer, payload: Dict[str, Any]) -> Dict[str,
         raise ValidationError("stage_mode must be 'mock' or 'phytron'")
     if new_cfg.get("env_mode") not in ("mock", "static", "wut"):
         raise ValidationError("env_mode must be 'mock', 'static', or 'wut'")
+    new_cfg["scanner_mode"] = new_cfg.get("scanner_mode") or "manual"
+    if new_cfg["scanner_mode"] not in ("manual", "mock"):
+        raise ValidationError("scanner_mode must be 'manual' or 'mock'")
     limits = new_cfg.get("soft_limits_mm")
     if not isinstance(limits, list) or len(limits) != 2 or float(limits[0]) >= float(limits[1]):
         raise ValidationError("soft_limits_mm must be [min_mm, max_mm] with min < max")
@@ -589,7 +615,14 @@ def build_controller_from_config(config: Dict[str, Any]) -> BridgeController:
     else:
         raise ValueError(f"Unsupported env_mode: {env_mode!r}")
 
-    return BridgeController(config=config, ifm=ifm, env=env, stage=stage)
+    scanner_mode = str(config.get("scanner_mode", "manual")).lower()
+    scanner: Optional[ScanRunner] = None
+    if scanner_mode == "mock":
+        scanner = ScanRunner(MockScannerBackend(), mode="mock")
+    elif scanner_mode != "manual":
+        raise ValueError(f"Unsupported scanner_mode: {scanner_mode!r}")
+
+    return BridgeController(config=config, ifm=ifm, env=env, stage=stage, scanner=scanner)
 
 
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:

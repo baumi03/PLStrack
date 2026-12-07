@@ -198,7 +198,7 @@ Die bedienende Person gibt Positionen ein und bestätigt einmal. Der vorhandene 
 | **Vorhandene Fehlersperre als Pause nutzen** | verworfen | Sie löscht Lauf und Schrittliste. Nach Strahlverlust fehlt zudem ein gültiger Nullpunkt. |
 | **Vollständig komplementäre helle Palette** | zurückgestellt | `#9B1E00` für Hauptknöpfe ist kaum von den roten Gefahrenfarben zu unterscheiden. |
 
-Noch offen ist die Form der Pause: ein eigener Zustand `PAUSED` oder ein Fehlerkennzeichen in `READY_FOR_TLS`. Das Kennzeichen ist kleiner. Ein eigener Zustand ist für Bedienung und Tests eindeutiger.
+Für die Pause wurde ein eigener Zustand `PAUSED` gewählt. Ein Fehlerkennzeichen in `READY_FOR_TLS` wäre kleiner, aber für Bedienung und Tests weniger eindeutig.
 
 ## Key Decisions & Staging for Next Steps
 
@@ -222,7 +222,9 @@ Noch offen ist die Form der Pause: ein eigener Zustand `PAUSED` oder ein Fehlerk
 ### Umsetzungsstand 2026-12-07
 
 * Im Quellcode umgesetzt und mit dem Mock getestet: Sperre für Fahrbefehle nach STOP, Zeitlimits aus Weg und Geschwindigkeit, keine Nullung mit veraltetem Referenzstatus, neue Farbschemata. Am echten Schlitten noch nicht geprüft. Die Zeilenangaben oben beziehen sich auf den Stand davor (Commit `a4c1a40`).
-* Noch offen aus Stufe 0: Fehler der Ablaufschleife abfangen, STOP bei Lesefehlern des Schlittens, Prüfung von Not-Aus und Endschaltern.
+* Ebenfalls umgesetzt: Fehler der Ablaufschleife und Lesefehler des Schlittens lösen STOP und Fehlersperre aus.
+* Scannerschnittstelle mit **simuliertem** Scanner (`scanner_mode: mock`): eigener Zustand `PAUSED`, Fortsetzen nur mit neuer Kabelbestätigung, Weiterfahrt erst nach geprüfter Dateikopie, `scans.csv` und Ordner `scans/` je Lauf. Voreinstellung bleibt `manual`.
+* Noch offen: Anbindung des echten Scanners (wartet auf Erlaubnis und Protokollbeschreibung), Prüfung von Not-Aus und Endschaltern.
 
 ### Offene Fragen
 
@@ -230,7 +232,7 @@ Noch offen ist die Form der Pause: ein eigener Zustand `PAUSED` oder ein Fehlerk
 2. **Protokoll:** Bekommen wir die beiden Beschreibungsdateien und einen Beispielmitschnitt?
 3. **Pause:** entschieden, siehe oben.
 4. **„Unbeaufsichtigt“:** entschieden, siehe oben.
-5. **Kabelbestätigung:** Soll sie nach Pause, Neuverbindung oder Neustart erneut nötig sein? Empfohlen wird ja.
+5. **Kabelbestätigung:** umgesetzt. Sie ist vor jeder automatischen Reihe und vor jedem Fortsetzen nötig.
 6. **Scan:** Welcher Bereich und wie viele Wiederholungen? Wie lange dauern ein Scan und das Kopieren?
 7. **Termine:** Wann sind 5016 und Labor verfügbar?
 8. **Nullpunkt:** Die zehn Werte vom 7. Dezember stammen aus zehn Referenzfahrten. Sie streuen mit 0,21 mm Standardabweichung (Spannweite 0,57 mm), also etwa 0,41 mm bei k = 2. Das Ziel für Absolutstrecken ist 0,25 mm. Was ist die Ursache, und wie wird der Nullpunkt künftig an das Lasertracker-Netz angeschlossen?

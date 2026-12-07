@@ -43,6 +43,7 @@ class SequenceState(str, Enum):
     SETTLING = "SETTLING"
     READY_FOR_TLS = "READY_FOR_TLS"
     POST_SCAN_VERIFY = "POST_SCAN_VERIFY"
+    PAUSED = "PAUSED"  # scanner or copy error: stage stands still, run is kept
     COMPLETED = "COMPLETED"
     FAULT_LATCHED = "FAULT_LATCHED"
 

@@ -62,6 +62,7 @@ def load_config(config_path: Path, mock_override: bool = False) -> Dict[str, Any
         config["interferometer_mode"] = "mock"
         config["stage_mode"] = "mock"
         config["env_mode"] = "mock"
+        config["scanner_mode"] = "mock"
 
     return config
 

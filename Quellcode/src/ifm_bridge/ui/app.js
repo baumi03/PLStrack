@@ -123,6 +123,32 @@
     setSoftMax: document.getElementById("set-soft-max"),
     settingsPathHint: document.getElementById("settings-path-hint"),
 
+    scannerStatusBadge: document.getElementById("scanner-status-badge"),
+    scannerStatusText: document.getElementById("scanner-status-text"),
+    stepsRange: document.getElementById("steps-range"),
+    pauseBanner: document.getElementById("pause-banner"),
+    pauseReasonText: document.getElementById("pause-reason-text"),
+    resumeCablesCheck: document.getElementById("resume-cables-check"),
+    pauseConnectBtn: document.getElementById("pause-connect-btn"),
+    resumeSeqBtn: document.getElementById("resume-seq-btn"),
+    autoScanPanel: document.getElementById("auto-scan-panel"),
+    autoScanCheck: document.getElementById("auto-scan-check"),
+    autoScanOptions: document.getElementById("auto-scan-options"),
+    scannerSimTag: document.getElementById("scanner-sim-tag"),
+    scannerConnectBtn: document.getElementById("scanner-connect-btn"),
+    scanResolution: document.getElementById("scan-resolution"),
+    scanQuality: document.getElementById("scan-quality"),
+    scanHzFrom: document.getElementById("scan-hz-from"),
+    scanHzTo: document.getElementById("scan-hz-to"),
+    scanVFrom: document.getElementById("scan-v-from"),
+    scanVTo: document.getElementById("scan-v-to"),
+    scanRepetitions: document.getElementById("scan-repetitions"),
+    cablesCheck: document.getElementById("cables-check"),
+    autoScanProgress: document.getElementById("auto-scan-progress"),
+    autoScanProgressText: document.getElementById("auto-scan-progress-text"),
+    manualScanBox: document.getElementById("manual-scan-box"),
+    setScannerMode: document.getElementById("set-scanner-mode"),
+
     logPanel: document.getElementById("log-panel"),
     logRefreshBtn: document.getElementById("log-refresh-btn"),
     logConsole: document.getElementById("log-console"),
@@ -258,6 +284,82 @@
         "Motorschiebetisch (" + stageModeLabel + "): Stillstand, " + homedTxt
       );
     }
+  }
+
+  const SCAN_PHASE_TEXT = {
+    NONE: "Bereit",
+    STARTING: "Scan startet",
+    SCANNING: "Scan läuft",
+    FINALIZING: "Scan wird abgeschlossen",
+    COPYING: "Datei wird kopiert und geprüft",
+    DONE: "Scan gespeichert",
+    FAILED: "Scanfehler",
+    ABORTED: "Scan abgebrochen",
+  };
+
+  function fillOptions(select, values, preferred) {
+    const key = values.join("|");
+    if (select.dataset.key === key) { return; }
+    const previous = select.value;
+    select.dataset.key = key;
+    select.innerHTML = "";
+    values.forEach(function (value) {
+      const opt = document.createElement("option");
+      opt.value = value;
+      opt.textContent = value;
+      select.appendChild(opt);
+    });
+    select.value = values.includes(previous) ? previous : (values.includes(preferred) ? preferred : values[0]);
+  }
+
+  function renderScanner(status, seqState, isIdle) {
+    const scanner = status.scanner || { mode: "manual" };
+    const isManual = scanner.mode === "manual";
+    const isPaused = seqState === "PAUSED";
+    const job = scanner.job || { phase: "NONE", scan_name: "" };
+    const phaseText = SCAN_PHASE_TEXT[job.phase] || job.phase;
+
+    if (isManual) {
+      setStatusPill(el.scannerStatusBadge, el.scannerStatusText, "Manuell", "neutral", "Scans werden von Hand ausgelöst und bestätigt");
+      el.autoScanCheck.checked = false;
+      el.cablesCheck.checked = false;
+    } else {
+      const readyText = scanner.mode === "mock" ? "Mock" : "Bereit";
+      const text = scanner.busy ? phaseText : (scanner.connected ? readyText : "Getrennt");
+      const level = scanner.busy ? "warn" : (scanner.connected ? "ok" : "danger");
+      const device = scanner.info ? scanner.info.model + " " + scanner.info.serial_number : "nicht verbunden";
+      setStatusPill(el.scannerStatusBadge, el.scannerStatusText, text, level, "Scanner: " + device);
+    }
+
+    el.autoScanPanel.classList.toggle("hidden", isManual);
+    el.scannerSimTag.classList.toggle("hidden", scanner.mode !== "mock");
+    el.autoScanOptions.classList.toggle("hidden", !el.autoScanCheck.checked);
+    el.autoScanPanel.querySelectorAll("input, select").forEach(function (input) {
+      input.disabled = !isIdle;
+    });
+    if (scanner.info) {
+      fillOptions(el.scanResolution, scanner.info.resolutions, "high");
+      fillOptions(el.scanQuality, scanner.info.qualities, "normal");
+    } else {
+      el.cablesCheck.checked = false;
+      el.cablesCheck.disabled = true;
+    }
+    el.scannerConnectBtn.textContent = scanner.connected ? "Scanner trennen" : "Scanner verbinden";
+    el.scannerConnectBtn.disabled = !isIdle || Boolean(scanner.busy);
+
+    el.manualScanBox.classList.toggle("hidden", Boolean(scanner.automatic_run));
+    el.autoScanProgress.classList.toggle("hidden", !scanner.automatic_run);
+    el.autoScanProgressText.textContent = scanner.busy || isPaused
+      ? phaseText + " (" + job.scan_name + ")"
+      : "Wartet auf die nächste Messung";
+
+    el.pauseBanner.classList.toggle("hidden", !isPaused);
+    el.pauseReasonText.textContent = status.pause_reason || "–";
+    el.pauseConnectBtn.classList.toggle("hidden", Boolean(scanner.connected));
+    el.pauseConnectBtn.disabled = Boolean(scanner.busy);
+    if (!isPaused || !scanner.connected) { el.resumeCablesCheck.checked = false; }
+    el.resumeCablesCheck.disabled = !scanner.connected;
+    el.resumeSeqBtn.disabled = !(isPaused && scanner.connected && !scanner.busy && el.resumeCablesCheck.checked);
   }
 
   function updateConnectionBanner() {
@@ -418,7 +520,7 @@
     const faultState = status.fault_state || "NONE";
     const isFault = seqState === "FAULT_LATCHED";
     const isIdle = seqState === "IDLE" && faultState === "NONE";
-    const isActiveSeq = ["HOMING", "MOVING_TO_STEP", "SETTLING", "READY_FOR_TLS", "POST_SCAN_VERIFY"].includes(seqState);
+    const isActiveSeq = ["HOMING", "MOVING_TO_STEP", "SETTLING", "READY_FOR_TLS", "POST_SCAN_VERIFY", "PAUSED"].includes(seqState);
 
     el.seqState.textContent = seqState;
     el.activeRun.textContent = status.active_run_id || "–";
@@ -484,7 +586,8 @@
       btn.disabled = !isIdle;
     });
     updateSeqStartAvailability();
-    el.confirmScanBtn.disabled = seqState !== "READY_FOR_TLS";
+    el.confirmScanBtn.disabled = seqState !== "READY_FOR_TLS" || Boolean(status.scanner && status.scanner.automatic_run);
+    renderScanner(status, seqState, isIdle);
     el.retryStepBtn.disabled = !(seqState === "POST_SCAN_VERIFY" && status.awaiting_retry);
     el.abortSeqBtn.disabled = !isActiveSeq;
     el.resetSeqBtn.disabled = seqState !== "COMPLETED";
@@ -496,6 +599,7 @@
     if (Array.isArray(status.soft_limits_mm) && status.soft_limits_mm.length >= 2 && el.moveTargetInput) {
       el.moveTargetInput.min = String(Number(status.soft_limits_mm[0]));
       el.moveTargetInput.max = String(Number(status.soft_limits_mm[1]));
+      el.stepsRange.textContent = Number(status.soft_limits_mm[0]) + "–" + Number(status.soft_limits_mm[1]);
     }
 
     renderStepsTable(status.recent_steps || []);
@@ -505,7 +609,7 @@
     renderRailViz(status);
     renderMeasurementChart(status);
     updateDeviceStatusBadges(status);
-    handleAudioTransitions(seqState, faultState);
+    handleAudioTransitions(seqState, faultState, status);
     if (status.stage && !status.stage.is_moving) {
       clearActiveDriveButtons();
     }
@@ -539,12 +643,20 @@
     }
   }
 
-  function handleAudioTransitions(seqState, faultState) {
+  let prevAwaitingRetry = false;
+  function handleAudioTransitions(seqState, faultState, status) {
+    const automatic = Boolean(status.scanner && status.scanner.automatic_run);
+    const awaitingRetry = automatic && Boolean(status.awaiting_retry);
+    if (awaitingRetry && !prevAwaitingRetry) {
+      playTone(320, 260, 0);
+      playTone(240, 320, 280);
+    }
+    prevAwaitingRetry = awaitingRetry;
     if (prevSeqStateForAudio !== null && seqState !== prevSeqStateForAudio) {
-      if (seqState === "READY_FOR_TLS") {
+      if (seqState === "READY_FOR_TLS" && !automatic) {
         playTone(880, 120, 0);
         playTone(1174, 150, 150);
-      } else if (seqState === "FAULT_LATCHED" || faultState === "BEAM_LOST") {
+      } else if (seqState === "FAULT_LATCHED" || seqState === "PAUSED" || faultState === "BEAM_LOST") {
         playTone(320, 260, 0);
         playTone(240, 320, 280);
       }
@@ -639,6 +751,7 @@
       if (el.setIfmMode && s.interferometer_mode) { el.setIfmMode.value = s.interferometer_mode; }
       if (el.setStageMode && s.stage_mode) { el.setStageMode.value = s.stage_mode; }
       if (el.setEnvMode && s.env_mode) { el.setEnvMode.value = s.env_mode; }
+      el.setScannerMode.value = s.scanner_mode || "manual";
       if (el.setBaudrate && s.baudrate) { el.setBaudrate.value = s.baudrate; }
       if (el.setWutHost && s.wut_host) { el.setWutHost.value = s.wut_host; }
       if (el.setLaserSense && s.e1735a_laser_sense !== undefined) { el.setLaserSense.value = String(s.e1735a_laser_sense); }
@@ -704,9 +817,9 @@
     }
     const softLimits = Array.isArray(status.soft_limits_mm) && status.soft_limits_mm.length >= 2
       ? status.soft_limits_mm
-      : [0, 7800];
+      : [0, 4500];
     const minMm = Number(softLimits[0] || 0);
-    const maxMm = Math.max(minMm + 100, Number(softLimits[1] || 7800));
+    const maxMm = Math.max(minMm + 100, Number(softLimits[1] || 4500));
     if (el.railVizSvg.parentElement) {
       el.railVizSvg.parentElement.title =
         "Live-Übersicht der Prüfstrecke (" + minMm.toFixed(0) + "–" + maxMm.toFixed(0) + " mm)";
@@ -1072,10 +1185,25 @@
       return;
     }
     const steps = parseStepsList();
+    const autoScan = el.autoScanCheck.checked;
+    const cablesConfirmed = el.cablesCheck.checked;
+    // Each automatic run needs its own confirmation.
+    el.cablesCheck.checked = false;
     runAction(
       "POST",
       "/api/sequence/start",
       {
+        auto_scan: autoScan,
+        cables_confirmed: cablesConfirmed,
+        scan_repetitions: el.scanRepetitions.valueAsNumber,
+        scan_settings: {
+          resolution: el.scanResolution.value,
+          quality: el.scanQuality.value,
+          hz_from_deg: el.scanHzFrom.valueAsNumber,
+          hz_to_deg: el.scanHzTo.valueAsNumber,
+          v_from_deg: el.scanVFrom.valueAsNumber,
+          v_to_deg: el.scanVTo.valueAsNumber,
+        },
         target_color: el.targetColorSelect.value,
         target_id: el.targetIdInput.value.trim() || undefined,
         operator: el.operatorInput.value.trim(),
@@ -1085,6 +1213,39 @@
       },
       "Messreihe gestartet."
     );
+  });
+
+  el.autoScanCheck.addEventListener("change", function () {
+    el.autoScanOptions.classList.toggle("hidden", !el.autoScanCheck.checked);
+    el.cablesCheck.checked = false;
+  });
+  // A changed scan window or step list invalidates the cable confirmation.
+  [
+    el.stepsInput, el.scanResolution, el.scanQuality, el.scanHzFrom, el.scanHzTo,
+    el.scanVFrom, el.scanVTo, el.scanRepetitions,
+  ].forEach(function (input) {
+    input.addEventListener("input", function () { el.cablesCheck.checked = false; });
+  });
+
+  el.scannerConnectBtn.addEventListener("click", function () {
+    const connected = Boolean(lastStatus && lastStatus.scanner && lastStatus.scanner.connected);
+    runAction(
+      "POST",
+      connected ? "/api/scanner/disconnect" : "/api/scanner/connect",
+      {},
+      connected ? "Scanner getrennt." : "Scanner verbunden."
+    );
+  });
+  el.pauseConnectBtn.addEventListener("click", function () {
+    runAction("POST", "/api/scanner/connect", {}, "Scanner verbunden.");
+  });
+  el.resumeCablesCheck.addEventListener("change", function () {
+    if (lastStatus) { renderStatus(lastStatus); }
+  });
+  el.resumeSeqBtn.addEventListener("click", function () {
+    const cablesConfirmed = el.resumeCablesCheck.checked;
+    el.resumeCablesCheck.checked = false;
+    runAction("POST", "/api/sequence/resume", { cables_confirmed: cablesConfirmed }, "Messreihe fortgesetzt.");
   });
 
   async function confirmCurrentScan() {
@@ -1213,6 +1374,7 @@
         interferometer_mode: el.setIfmMode.value,
         stage_mode: el.setStageMode.value,
         env_mode: el.setEnvMode.value,
+        scanner_mode: el.setScannerMode.value,
         serial_port: el.setSerialPort.value,
         baudrate: Number(el.setBaudrate.value),
         wut_host: el.setWutHost.value.trim(),
