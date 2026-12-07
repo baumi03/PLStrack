@@ -7,8 +7,9 @@ import math
 import threading
 import time
 from collections import deque
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Deque, Dict, List, Optional
+from typing import Any, Deque, Dict, Iterator, List, Optional
 
 from ifm_bridge.ciddor import apply_air_compensation, compute_refractive_index
 from ifm_bridge.hal import (
@@ -64,7 +65,8 @@ class BridgeController:
         self._env = env
         self._stage = stage
 
-        # Strict lock separation: IFM I/O, stage serial I/O, and state lock never cross.
+        # IFM I/O and stage I/O never share a lock. The only permitted nesting is
+        # _stage_lock -> _state_lock; never acquire _stage_lock while holding _state_lock.
         self._ifm_lock = threading.Lock()
         self._stage_lock = threading.Lock()
         self._state_lock = threading.Lock()
@@ -115,6 +117,12 @@ class BridgeController:
         self._state_entered_monotonic: float = time.monotonic()
         self._homing_issued: bool = False
         self._move_issued_for_step: Optional[int] = None
+        self._motion_timeout_s: float = self._move_timeout_s
+
+        # STOP interlock: a motion command is only sent if no STOP began or ended since
+        # the command was authorized (see _stop_interlock / _motion_permitted).
+        self._motion_generation: int = 0
+        self._stops_in_progress: int = 0
 
         self._settle_window: Deque[float] = deque(maxlen=self._settle_window_size)
         self._settle_last_seq: int = 0
@@ -247,6 +255,63 @@ class BridgeController:
             _LOGGER.warning("Error during IFM shutdown: %s", exc)
 
     # --- Internal polling & helpers ---
+
+    @contextmanager
+    def _stop_interlock(self) -> Iterator[None]:
+        """Invalidate all authorized but unsent motion commands while a STOP is handled.
+
+        The generation changes at entry and exit, so a command authorized before or
+        during the STOP is rejected. A command already being sent holds ``_stage_lock``;
+        the halt telegram then follows it. Must not be entered holding ``_state_lock``.
+        """
+        with self._state_lock:
+            self._motion_generation += 1
+            self._stops_in_progress += 1
+        try:
+            yield
+        finally:
+            with self._state_lock:
+                self._motion_generation += 1
+                self._stops_in_progress -= 1
+
+    def _motion_permitted(self, generation: int) -> bool:
+        """Check under ``_stage_lock``, directly before sending a motion command."""
+        with self._state_lock:
+            return self._stops_in_progress == 0 and self._motion_generation == generation
+
+    def _require_motion_permitted(self, generation: int) -> None:
+        if not self._motion_permitted(generation):
+            raise StateConflictError("Fahrbefehl verworfen: STOP wurde ausgelöst")
+
+    def _motion_timeout_locked(
+        self, distance_mm: float, speed_mm_s: Optional[float] = None
+    ) -> float:
+        """Return the time limit for a motion (under ``_state_lock``).
+
+        ``move_timeout_s`` is the lower bound. Backends that know their real speed
+        extend it to the expected duration + 25 % + 15 s. ``speed_mm_s=None`` = homing.
+        """
+        estimate = getattr(self._stage, "estimate_duration_s", None)
+        if not callable(estimate):
+            return self._move_timeout_s
+        return max(self._move_timeout_s, 1.25 * estimate(distance_mm, speed_mm_s) + 15.0)
+
+    def _homing_timeout_locked(self) -> float:
+        """Use the known position if referenced, otherwise the full configured travel."""
+        stage = self._latest_stage
+        if stage is not None and stage.is_homed:
+            distance_mm = abs(stage.position_mm)
+        else:
+            distance_mm = self._soft_max_mm - self._soft_min_mm
+        return self._motion_timeout_locked(distance_mm)
+
+    def _move_timeout_locked(self, target_mm: float) -> float:
+        stage = self._latest_stage
+        if stage is None:
+            return self._move_timeout_s
+        return self._motion_timeout_locked(
+            abs(target_mm - stage.position_mm), self._default_speed_mm_s
+        )
 
     def _read_ifm_and_env_locked(self) -> tuple:
         """Read IFM + env while holding ``self._ifm_lock`` and normalize n_air."""
@@ -384,32 +449,33 @@ class BridgeController:
                 # Already latched: avoid spamming emergency_stop() on every poll tick.
                 return
 
-        if stop_stage:
-            try:
-                with self._stage_lock:
-                    self._stage.emergency_stop()
-            except Exception as exc:
-                _LOGGER.error("Stage emergency_stop failed during fault latch: %s", exc)
+        with self._stop_interlock():
+            if stop_stage:
+                try:
+                    with self._stage_lock:
+                        self._stage.emergency_stop()
+                except Exception as exc:
+                    _LOGGER.error("Stage emergency_stop failed during fault latch: %s", exc)
 
-        aborted_row: Optional[Dict[str, Any]] = None
-        storage_ref: Optional[RunStorage] = None
+            aborted_row: Optional[Dict[str, Any]] = None
+            storage_ref: Optional[RunStorage] = None
 
-        with self._state_lock:
-            if self._sequence_state == SequenceState.FAULT_LATCHED:
-                # Preserve the original primary fault cause once latched.
-                return
-            was_active = self._sequence_state in ACTIVE_SEQUENCE_STATES
-            if was_active and self._run_storage is not None:
-                storage_ref = self._run_storage
-                aborted_row = self._build_aborted_row_locked()
-                if aborted_row is not None:
-                    self._recent_steps.append(aborted_row)
-                    self._recent_steps = self._recent_steps[-50:]
+            with self._state_lock:
+                if self._sequence_state == SequenceState.FAULT_LATCHED:
+                    # Preserve the original primary fault cause once latched.
+                    return
+                was_active = self._sequence_state in ACTIVE_SEQUENCE_STATES
+                if was_active and self._run_storage is not None:
+                    storage_ref = self._run_storage
+                    aborted_row = self._build_aborted_row_locked()
+                    if aborted_row is not None:
+                        self._recent_steps.append(aborted_row)
+                        self._recent_steps = self._recent_steps[-50:]
 
-            self._sequence_state = SequenceState.FAULT_LATCHED
-            self._fault_state = fault_state
-            self._fault_detail = detail
-            self._clear_active_run_locked()
+                self._sequence_state = SequenceState.FAULT_LATCHED
+                self._fault_state = fault_state
+                self._fault_detail = detail
+                self._clear_active_run_locked()
 
         if storage_ref is not None and aborted_row is not None:
             storage_ref.append_step(aborted_row)
@@ -496,6 +562,10 @@ class BridgeController:
             try:
                 with self._stage_lock:
                     status = self._stage.read_status()
+                    # Publish before releasing the stage lock: an older status must not
+                    # overwrite the one read after a newly issued homing command.
+                    with self._state_lock:
+                        self._latest_stage = status
             except Exception as exc:
                 with self._state_lock:
                     self._stage_connected = False
@@ -505,7 +575,6 @@ class BridgeController:
 
             with self._state_lock:
                 self._stage_connected = True
-                self._latest_stage = status
 
             limit_active = status.limit_min_hit or status.limit_max_hit
             if not limit_active:
@@ -547,6 +616,8 @@ class BridgeController:
     def _step_sequence_machine(self) -> None:
         action: Optional[str] = None
         target_mm: float = 0.0
+        motion_generation = 0
+        motion_timeout_s = 0.0
         post_row: Optional[Dict[str, Any]] = None
         post_storage: Optional[RunStorage] = None
 
@@ -555,6 +626,8 @@ class BridgeController:
             if state not in ACTIVE_SEQUENCE_STATES:
                 return
 
+            motion_generation = self._motion_generation
+            motion_timeout_s = self._motion_timeout_s
             now = time.monotonic()
             stage = self._latest_stage
             ifm = self._latest_ifm
@@ -562,15 +635,20 @@ class BridgeController:
             seq = self._ifm_sample_seq
 
             if state == SequenceState.HOMING:
-                if now - self._state_entered_monotonic > self._move_timeout_s:
+                if now - self._state_entered_monotonic > self._motion_timeout_s:
                     action = "TIMEOUT_MOVE"
-                elif stage is not None and stage.is_homed and not stage.is_moving:
+                elif (
+                    self._homing_issued
+                    and stage is not None
+                    and stage.is_homed
+                    and not stage.is_moving
+                ):
                     action = "COMPLETE_HOMING"
                     target_mm = self._steps_mm[0]
 
             elif state == SequenceState.MOVING_TO_STEP:
                 target_mm = self._steps_mm[self._current_step_idx]
-                if now - self._state_entered_monotonic > self._move_timeout_s:
+                if now - self._state_entered_monotonic > self._motion_timeout_s:
                     action = "TIMEOUT_MOVE"
                 elif (
                     stage is not None
@@ -670,6 +748,7 @@ class BridgeController:
                                 self._sequence_state = SequenceState.MOVING_TO_STEP
                                 self._state_entered_monotonic = now
                                 target_mm = self._steps_mm[self._current_step_idx]
+                                self._motion_timeout_s = self._move_timeout_locked(target_mm)
                                 action = "MOVE_NEXT"
                             else:
                                 self._sequence_state = SequenceState.COMPLETED
@@ -682,7 +761,7 @@ class BridgeController:
         if action == "TIMEOUT_MOVE":
             self._latch_fault(
                 FaultState.WATCHDOG_TIMEOUT,
-                f"Stage move exceeded move_timeout_s ({self._move_timeout_s:.1f} s)",
+                f"Stage motion exceeded time limit ({motion_timeout_s:.1f} s)",
                 stop_stage=True,
             )
         elif action == "TIMEOUT_SETTLE":
@@ -692,9 +771,9 @@ class BridgeController:
                 stop_stage=True,
             )
         elif action == "COMPLETE_HOMING":
-            self._complete_homing_and_move_first(target_mm)
+            self._complete_homing_and_move_first(target_mm, motion_generation)
         elif action == "MOVE_NEXT":
-            self._issue_stage_move(target_mm)
+            self._issue_stage_move(target_mm, motion_generation)
 
     @staticmethod
     def _compute_sigma(values: Deque[float]) -> float:
@@ -705,7 +784,9 @@ class BridgeController:
             return 0.0
         return float(statistics.stdev(values))
 
-    def _complete_homing_and_move_first(self, first_target_mm: float) -> None:
+    def _complete_homing_and_move_first(
+        self, first_target_mm: float, motion_generation: int
+    ) -> None:
         beam_ok = True
         try:
             with self._ifm_lock:
@@ -741,12 +822,16 @@ class BridgeController:
             self._settle_last_seq = self._ifm_sample_seq
             self._sequence_state = SequenceState.MOVING_TO_STEP
             self._state_entered_monotonic = time.monotonic()
+            self._motion_timeout_s = self._move_timeout_locked(first_target_mm)
 
-        self._issue_stage_move(first_target_mm)
+        self._issue_stage_move(first_target_mm, motion_generation)
 
-    def _issue_stage_move(self, target_mm: float) -> None:
+    def _issue_stage_move(self, target_mm: float, motion_generation: int) -> None:
         try:
             with self._stage_lock:
+                if not self._motion_permitted(motion_generation):
+                    _LOGGER.warning("Sequence move to %.3f mm discarded after STOP", target_mm)
+                    return
                 self._stage.move_absolute(target_mm, self._default_speed_mm_s)
                 stage_status = self._stage.read_status()
         except Exception as exc:
@@ -794,30 +879,31 @@ class BridgeController:
 
     def emergency_stop(self, detail: str = "Operator ESTOP triggered") -> Dict[str, Any]:
         """Priority software STOP bypassing IFM lock and latching ESTOP_TRIGGERED."""
-        try:
-            with self._stage_lock:
-                self._stage.emergency_stop()
-                stage_status = self._stage.read_status()
-        except Exception as exc:
-            _LOGGER.error("Stage emergency_stop error: %s", exc)
-            stage_status = None
+        with self._stop_interlock():
+            try:
+                with self._stage_lock:
+                    self._stage.emergency_stop()
+                    stage_status = self._stage.read_status()
+            except Exception as exc:
+                _LOGGER.error("Stage emergency_stop error: %s", exc)
+                stage_status = None
 
-        aborted_row: Optional[Dict[str, Any]] = None
-        storage_ref: Optional[RunStorage] = None
+            aborted_row: Optional[Dict[str, Any]] = None
+            storage_ref: Optional[RunStorage] = None
 
-        with self._state_lock:
-            if stage_status is not None:
-                self._latest_stage = stage_status
-            if self._sequence_state in ACTIVE_SEQUENCE_STATES and self._run_storage is not None:
-                storage_ref = self._run_storage
-                aborted_row = self._build_aborted_row_locked()
-                if aborted_row is not None:
-                    self._recent_steps.append(aborted_row)
-                    self._recent_steps = self._recent_steps[-50:]
-            self._sequence_state = SequenceState.FAULT_LATCHED
-            self._fault_state = FaultState.ESTOP_TRIGGERED
-            self._fault_detail = detail
-            self._clear_active_run_locked()
+            with self._state_lock:
+                if stage_status is not None:
+                    self._latest_stage = stage_status
+                if self._sequence_state in ACTIVE_SEQUENCE_STATES and self._run_storage is not None:
+                    storage_ref = self._run_storage
+                    aborted_row = self._build_aborted_row_locked()
+                    if aborted_row is not None:
+                        self._recent_steps.append(aborted_row)
+                        self._recent_steps = self._recent_steps[-50:]
+                self._sequence_state = SequenceState.FAULT_LATCHED
+                self._fault_state = FaultState.ESTOP_TRIGGERED
+                self._fault_detail = detail
+                self._clear_active_run_locked()
 
         if storage_ref is not None and aborted_row is not None:
             storage_ref.append_step(aborted_row)
@@ -905,6 +991,7 @@ class BridgeController:
     def home_stage(self) -> Dict[str, Any]:
         """Execute manual stage homing in IDLE (allowed even if laser beam is interrupted)."""
         with self._state_lock:
+            motion_generation = self._motion_generation
             if self._sequence_state != SequenceState.IDLE or self._fault_state != FaultState.NONE:
                 raise StateConflictError(
                     f"Cannot home stage in state {self._sequence_state.value}"
@@ -912,6 +999,7 @@ class BridgeController:
 
         try:
             with self._stage_lock:
+                self._require_motion_permitted(motion_generation)
                 self._stage.home()
                 stage_status = self._stage.read_status()
         except HardwareError as exc:
@@ -933,6 +1021,7 @@ class BridgeController:
         self._validate_soft_limit(target)
 
         with self._state_lock:
+            motion_generation = self._motion_generation
             if self._sequence_state != SequenceState.IDLE or self._fault_state != FaultState.NONE:
                 raise StateConflictError(
                     f"Cannot move stage manually in state {self._sequence_state.value}"
@@ -940,6 +1029,7 @@ class BridgeController:
 
         try:
             with self._stage_lock:
+                self._require_motion_permitted(motion_generation)
                 self._stage.move_absolute(target, speed)
                 stage_status = self._stage.read_status()
         except HardwareError as exc:
@@ -960,6 +1050,7 @@ class BridgeController:
         speed = self._validate_speed(speed_mm_s)
 
         with self._state_lock:
+            motion_generation = self._motion_generation
             if self._sequence_state != SequenceState.IDLE or self._fault_state != FaultState.NONE:
                 raise StateConflictError(
                     f"Cannot jog stage manually in state {self._sequence_state.value}"
@@ -970,6 +1061,7 @@ class BridgeController:
                 current_status = self._stage.read_status()
                 projected_target = current_status.position_mm + delta
                 self._validate_soft_limit(projected_target)
+                self._require_motion_permitted(motion_generation)
                 self._stage.jog(delta, speed)
                 stage_status = self._stage.read_status()
         except ValidationError:
@@ -1018,6 +1110,7 @@ class BridgeController:
             validated_steps.append(step_val)
 
         with self._state_lock:
+            motion_generation = self._motion_generation
             if not self._ifm_connected:
                 raise StateConflictError(
                     "Interferometer ist nicht verbunden (Nur-Motor-Modus aktiv)"
@@ -1062,6 +1155,14 @@ class BridgeController:
         )
 
         with self._state_lock:
+            # A STOP or fault during the preparation above must not be overwritten.
+            if (
+                self._sequence_state != SequenceState.IDLE
+                or self._fault_state != FaultState.NONE
+                or self._stops_in_progress != 0
+                or self._motion_generation != motion_generation
+            ):
+                raise StateConflictError("Messreihe nicht gestartet: STOP oder Fehler beim Start")
             self._run_storage = storage
             self._active_target_id = resolved_target_id
             self._steps_mm = validated_steps
@@ -1069,13 +1170,21 @@ class BridgeController:
             self._recent_steps = []
             self._awaiting_retry = False
             self._last_drift_mm = None
+            self._homing_issued = False
+            self._motion_timeout_s = self._homing_timeout_locked()
             self._sequence_state = SequenceState.HOMING
             self._state_entered_monotonic = time.monotonic()
 
         try:
             with self._stage_lock:
+                self._require_motion_permitted(motion_generation)
                 self._stage.home()
                 stage_status = self._stage.read_status()
+                with self._state_lock:
+                    self._latest_stage = stage_status
+                    # Only now may the state machine evaluate is_homed; before this the
+                    # status could still stem from the previous reference run.
+                    self._homing_issued = self._sequence_state == SequenceState.HOMING
         except HardwareError as exc:
             self._latch_fault(
                 FaultState.COMM_ERROR,
@@ -1083,9 +1192,6 @@ class BridgeController:
                 stop_stage=True,
             )
             raise HardwareIOError(str(exc)) from exc
-
-        with self._state_lock:
-            self._latest_stage = stage_status
 
         return self.get_status()
 
@@ -1136,28 +1242,29 @@ class BridgeController:
                     f"No active sequence to abort in state {self._sequence_state.value}"
                 )
 
-        try:
-            with self._stage_lock:
-                self._stage.emergency_stop()
-                stage_status = self._stage.read_status()
-        except Exception as exc:
-            _LOGGER.warning("Stage stop error during abort: %s", exc)
-            stage_status = None
+        with self._stop_interlock():
+            try:
+                with self._stage_lock:
+                    self._stage.emergency_stop()
+                    stage_status = self._stage.read_status()
+            except Exception as exc:
+                _LOGGER.warning("Stage stop error during abort: %s", exc)
+                stage_status = None
 
-        aborted_row: Optional[Dict[str, Any]] = None
-        storage_ref: Optional[RunStorage] = None
+            aborted_row: Optional[Dict[str, Any]] = None
+            storage_ref: Optional[RunStorage] = None
 
-        with self._state_lock:
-            if stage_status is not None:
-                self._latest_stage = stage_status
-            if self._sequence_state in ACTIVE_SEQUENCE_STATES and self._run_storage is not None:
-                storage_ref = self._run_storage
-                aborted_row = self._build_aborted_row_locked()
-                if aborted_row is not None:
-                    self._recent_steps.append(aborted_row)
-                    self._recent_steps = self._recent_steps[-50:]
-            self._sequence_state = SequenceState.IDLE
-            self._clear_active_run_locked()
+            with self._state_lock:
+                if stage_status is not None:
+                    self._latest_stage = stage_status
+                if self._sequence_state in ACTIVE_SEQUENCE_STATES and self._run_storage is not None:
+                    storage_ref = self._run_storage
+                    aborted_row = self._build_aborted_row_locked()
+                    if aborted_row is not None:
+                        self._recent_steps.append(aborted_row)
+                        self._recent_steps = self._recent_steps[-50:]
+                self._sequence_state = SequenceState.IDLE
+                self._clear_active_run_locked()
 
         if storage_ref is not None and aborted_row is not None:
             storage_ref.append_step(aborted_row)
@@ -1255,6 +1362,7 @@ class BridgeController:
         if direction not in ("+", "-"):
             raise ValidationError("direction must be '+' or '-'")
         with self._state_lock:
+            motion_generation = self._motion_generation
             if self._sequence_state != SequenceState.IDLE or self._fault_state != FaultState.NONE:
                 raise StateConflictError(
                     "Manual freerun is only permitted in IDLE without active fault, "
@@ -1267,6 +1375,7 @@ class BridgeController:
                 freerun_fn = getattr(self._stage, "freerun", None)
                 if not callable(freerun_fn):
                     raise HardwareError("Stage backend does not support freerun")
+                self._require_motion_permitted(motion_generation)
                 freerun_fn(direction, freq_hz)
                 stage_status = self._stage.read_status()
         except HardwareError as exc:
@@ -1280,16 +1389,17 @@ class BridgeController:
 
     def stop_stage(self) -> Dict[str, Any]:
         """Halt manual stage motion without latching FAULT_LATCHED (normal Stop button)."""
-        try:
-            with self._stage_lock:
-                stop_fn = getattr(self._stage, "stop_motion", None)
-                if callable(stop_fn):
-                    stop_fn()
-                else:
-                    self._stage.emergency_stop()
-                stage_status = self._stage.read_status()
-        except HardwareError as exc:
-            raise HardwareIOError(str(exc)) from exc
+        with self._stop_interlock():
+            try:
+                with self._stage_lock:
+                    stop_fn = getattr(self._stage, "stop_motion", None)
+                    if callable(stop_fn):
+                        stop_fn()
+                    else:
+                        self._stage.emergency_stop()
+                    stage_status = self._stage.read_status()
+            except HardwareError as exc:
+                raise HardwareIOError(str(exc)) from exc
 
         with self._state_lock:
             self._latest_stage = stage_status

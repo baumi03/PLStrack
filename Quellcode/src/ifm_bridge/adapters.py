@@ -360,6 +360,13 @@ class PhytronStageBackend:
         raw_hz = int(round(abs(float(speed_mm_s)) / self._mm_per_step))
         return max(self._min_freq_hz, min(self._max_freq_hz, raw_hz))
 
+    def estimate_duration_s(self, distance_mm: float, speed_mm_s: Optional[float] = None) -> float:
+        """Expected motion time at the actual step frequency (``None`` = homing speed)."""
+        freq_hz = (
+            self._home_freq_hz if speed_mm_s is None else self._speed_to_freq_hz(speed_mm_s)
+        )
+        return abs(float(distance_mm)) / (freq_hz * self._mm_per_step)
+
     def _open_serial(self) -> Any:
         if self._serial_factory is not None:
             return self._serial_factory(

@@ -53,7 +53,7 @@
   "serial_timeout_ms": 250,
   "soft_limits_mm": [
     0.0,
-    7800.0
+    4500.0
   ],
   "phytron_max_freq_hz": 2500,
   "os_path": "path_a_win11",
