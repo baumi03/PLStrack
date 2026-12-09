@@ -326,6 +326,7 @@ def test_api_routes_and_scanner_mode(tmp_path: Path) -> None:
 
     config["scanner_mode"] = "mock"
     ctrl = build_controller_from_config(config)
+    assert ctrl.get_status()["scanner"]["connected"] is True  # mock PLS starts connected
     config_path = tmp_path / "config.json"
     config_path.write_text(json.dumps(config), encoding="utf-8")
     server = create_server(config, ctrl, session_token="t", port=0, config_path=config_path)

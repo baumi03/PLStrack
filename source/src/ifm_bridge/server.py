@@ -586,7 +586,10 @@ def _build_scanner(config: Dict[str, Any]) -> Optional[ScanRunner]:
     """Return the PLS runner for the configured mode; None means manual operation."""
     scanner_mode = str(config.get("scanner_mode", "manual")).lower()
     if scanner_mode == "mock":
-        return ScanRunner(MockScannerBackend(), mode="mock")
+        # The simulator is always reachable, so it starts connected like the other mock devices.
+        runner = ScanRunner(MockScannerBackend(), mode="mock")
+        runner.connect()
+        return runner
     if scanner_mode != "manual":
         raise ValueError(f"Unsupported scanner_mode: {scanner_mode!r}")
     return None
