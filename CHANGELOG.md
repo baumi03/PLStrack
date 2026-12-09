@@ -2,6 +2,11 @@
 
 Alle nennenswerten Änderungen an PLStrack. Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/); die Version steht nur in `source/src/ifm_bridge/__init__.py`.
 
+## [Unveröffentlicht]
+
+### Geändert
+- Die Oberflächen-Einstellungen heißen im `localStorage` jetzt `plstrack_…` statt `lk5_…`. Werte aus 0.1.0 werden beim ersten Start übernommen.
+
 ## [0.1.0] – 2026-12-09
 
 Erste Version.

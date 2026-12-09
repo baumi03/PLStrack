@@ -5,7 +5,33 @@
   const MAX_MISSED_POLLS = 3;
   const WARMUP_SECONDS_LIVE = 15 * 60;
   const WARMUP_SECONDS_MOCK = 5;
-  const TOKEN_STORAGE_KEY = "ifm_bridge_session_token";
+  const TOKEN_STORAGE_KEY = "plstrack_session_token";
+  const SOUND_VOLUME_KEY = "plstrack_sound_volume";
+  const UI_SCALE_KEY = "plstrack_ui_scale_pct";
+  const LAYOUT_KEY = "plstrack_layout";
+  const THEME_STORAGE_KEY = "plstrack_theme";
+
+  // Up to version 0.1.0 the keys started with "lk5_": take saved values over once, then drop them.
+  (function migrateStorageKeys() {
+    const renamed = {
+      lk5_sound_volume: SOUND_VOLUME_KEY,
+      lk5_ui_scale_pct: UI_SCALE_KEY,
+      lk5_layout: LAYOUT_KEY,
+      lk5_control_theme: THEME_STORAGE_KEY,
+    };
+    try {
+      Object.keys(renamed).forEach(function (oldKey) {
+        const value = localStorage.getItem(oldKey);
+        if (value !== null && localStorage.getItem(renamed[oldKey]) === null) {
+          localStorage.setItem(renamed[oldKey], value);
+        }
+        localStorage.removeItem(oldKey);
+      });
+      localStorage.removeItem("ifm_bridge_session_token");
+    } catch (err) {
+      // Storage unavailable: the defaults apply.
+    }
+  })();
 
   let missedPolls = 0;
   let lastStatus = null;
@@ -777,7 +803,7 @@
   }
 
   // --- Sound cues (Web Audio API, no external audio assets) ---
-  let soundVolumePct = Number(localStorage.getItem("lk5_sound_volume") ?? "60");
+  let soundVolumePct = Number(localStorage.getItem(SOUND_VOLUME_KEY) ?? "60");
   if (!Number.isFinite(soundVolumePct) || soundVolumePct < 0 || soundVolumePct > 100) {
     soundVolumePct = 60;
   }
@@ -1770,14 +1796,14 @@
     function applyUiScale(pct) {
       const clamped = Math.max(80, Math.min(150, Number(pct) || 100));
       document.documentElement.style.fontSize = ((clamped / 100) * 16).toFixed(2) + "px";
-      localStorage.setItem("lk5_ui_scale_pct", String(clamped));
+      localStorage.setItem(UI_SCALE_KEY, String(clamped));
       window.dispatchEvent(new Event("resize"));
       el.uiScaleSlider.value = String(clamped);
       if (el.uiScaleValue) {
         el.uiScaleValue.textContent = clamped + " %";
       }
     }
-    applyUiScale(localStorage.getItem("lk5_ui_scale_pct") || "100");
+    applyUiScale(localStorage.getItem(UI_SCALE_KEY) || "100");
     el.uiScaleSlider.addEventListener("input", function () {
       applyUiScale(el.uiScaleSlider.value);
     });
@@ -1787,7 +1813,7 @@
     function applySoundVolume(pct) {
       const clamped = Math.max(0, Math.min(100, Number(pct)));
       soundVolumePct = Number.isFinite(clamped) ? clamped : 60;
-      localStorage.setItem("lk5_sound_volume", String(soundVolumePct));
+      localStorage.setItem(SOUND_VOLUME_KEY, String(soundVolumePct));
       el.soundVolumeSlider.value = String(soundVolumePct);
       if (el.soundVolumeValue) {
         el.soundVolumeValue.textContent = soundVolumePct <= 0 ? "Aus" : (soundVolumePct + " %");
@@ -1920,7 +1946,6 @@
   });
 
   // --- Workspace layout: panels, splitters, sections and tabs (stored per computer) ---
-  const LAYOUT_KEY = "lk5_layout";
   const LEFT_SHARE = 0.316;
   const DEFAULT_LAYOUT = {
     left: null, // null: LEFT_SHARE of the window
@@ -2097,7 +2122,6 @@
   // Keyboard shortcuts intentionally do NOT trigger ESTOP (Escape can be hit accidentally).
 
   // Theme initialization (default: dark mode, controlled via Sun/Moon buttons in Settings)
-  const THEME_STORAGE_KEY = "lk5_control_theme";
   const themeLightBtn = document.getElementById("theme-light-btn");
   const themeDarkBtn = document.getElementById("theme-dark-btn");
   function applyTheme(theme) {
