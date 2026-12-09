@@ -43,7 +43,7 @@ jobs:
           $name = "PLStrack-${{ github.ref_name }}-win32"
           New-Item -ItemType Directory $name | Out-Null
           # The Keysight E1735A DLLs are not redistributed: copy them from the driver installation.
-          Copy-Item build/PLStrack.exe, build/config.json, build/Start_Mock.bat $name
+          Copy-Item build/PLStrack.exe, build/config.json, build/Start_Mock.bat, LICENSE, CHANGELOG.md $name
           Compress-Archive -Path $name -DestinationPath "$name.zip"
           gh release create "${{ github.ref_name }}" "$name.zip" `
             --title "PLStrack ${{ github.ref_name }}" `

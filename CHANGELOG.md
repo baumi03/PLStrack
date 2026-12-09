@@ -2,7 +2,7 @@
 
 Alle nennenswerten Änderungen an PLStrack. Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/); die Version steht nur in `source/src/ifm_bridge/__init__.py`.
 
-## [0.1.0] – noch nicht veröffentlicht
+## [0.1.0] – 2026-12-09
 
 Erste Version.
 

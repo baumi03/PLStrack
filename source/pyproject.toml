@@ -5,6 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "plstrack"
 dynamic = ["version"]
+license = { text = "MIT" }
 description = "Automation of the PLS calibration track: HP 5519A/E1735A interferometer, Phytron linear stage and profile laser scanner"
 requires-python = ">=3.8"
 dependencies = [

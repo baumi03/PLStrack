@@ -71,3 +71,11 @@ uv run pytest -v
 ```
 
 `ruff` prüft mit `target-version = "py38"`, damit derselbe Code nach Phase 0 ohne Anpassung sowohl auf Windows 11 (`uv`, **Pfad A**) als auch auf Windows 7 (**Pfad B**, `Python 3.8` 32-Bit über Offline-`pip` + `pyserial`, Tests mit `pytest<8.4`) lauffähig bleibt.
+
+---
+
+## Lizenz
+
+PLStrack steht unter der [MIT-Lizenz](LICENSE): Nutzen, Ändern und Weitergeben sind frei, ohne Gewährleistung und Haftung. Die Verantwortung für den sicheren Betrieb der Prüfstrecke (siehe Sicherheitsprotokoll oben) liegt beim Betreiber.
+
+Die Keysight-Treiber `E1735A.DLL` und `E1735ACORE.DLL` gehören Keysight, fallen nicht unter diese Lizenz und werden nicht mitgeliefert.
