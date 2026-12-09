@@ -315,11 +315,11 @@ class MockBackend:
             self._position_mm += float(delta_mm)
             self._is_moving = False
 
-    def freerun(self, direction: str, freq_hz: int) -> None:
+    def freerun(self, direction: str, speed_mm_s: float) -> None:
         """Simulate continuous manual freerun until stop_motion() or emergency_stop()."""
         # Like the real LK5 stage (phytron_step_sign -1): motor "-" increases the position.
         sign = -1.0 if direction == "+" else 1.0
-        speed_mm_s = max(1.0, float(freq_hz) * 0.00549863 * 10.0)
+        speed_mm_s = max(1.0, abs(float(speed_mm_s)))
         with self._stage_lock:
             if self._comm_error_active:
                 raise HardwareError("Injected mock communication error during freerun")

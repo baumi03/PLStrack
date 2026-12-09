@@ -170,7 +170,7 @@ def test_time_limits_follow_distance_and_real_speed(tmp_path: Path) -> None:
             fault_code=0,
         )
 
-    home_speed = 200 * 0.00549863
+    home_speed = 200 * 8 * 0.00549863
     ctrl._latest_stage = status(1000.0, True)
     assert ctrl._homing_timeout_locked() == pytest.approx(1.25 * 1000.0 / home_speed + 15.0)
     assert ctrl._move_timeout_locked(4000.0) == pytest.approx(390.0, abs=1.0)
@@ -184,7 +184,7 @@ def test_time_limits_follow_distance_and_real_speed(tmp_path: Path) -> None:
 def test_mock_freerun_direction_matches_real_stage() -> None:
     mock = MockBackend()
     mock.connect()
-    mock.freerun("-", 2000)
+    mock.freerun("-", 15.0)
     mock.read_status()  # must not stop at the zero point it is leaving
     time.sleep(0.05)
     assert mock.read_status().position_mm > 0.0

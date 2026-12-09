@@ -66,21 +66,29 @@ STX = 0x02
 ETX = 0x03
 SEP = 0x3A  # ':'
 
-SHORT_STATUS_COLDSTART = 0x01
-SHORT_STATUS_ANY_ERROR = 0x02
-SHORT_STATUS_RX_ERROR = 0x04
-SHORT_STATUS_STEP_FAILURE = 0x08
-SHORT_STATUS_ELECTRIC_FAILURE = 0x10
-SHORT_STATUS_INITIATOR_MINUS = 0x20
-SHORT_STATUS_INITIATOR_PLUS = 0x40
-SHORT_STATUS_RUNNING = 0x80
+# Bit order measured on the lab controller (2026-12-09). It is the mirror image of the
+# order in De.Mag.Motor.dll's EnumShortStatus: running reads 0x01 while the axis moves,
+# the plus initiator sets 0x02 together with AnyError 0x40, and a rejected command
+# leaves RXError 0x20 latched.
+SHORT_STATUS_RUNNING = 0x01
+SHORT_STATUS_INITIATOR_PLUS = 0x02
+SHORT_STATUS_INITIATOR_MINUS = 0x04
+SHORT_STATUS_ELECTRIC_FAILURE = 0x08
+SHORT_STATUS_STEP_FAILURE = 0x10
+SHORT_STATUS_RX_ERROR = 0x20
+SHORT_STATUS_ANY_ERROR = 0x40
+SHORT_STATUS_COLDSTART = 0x80
 
+# RXError only says that a telegram was refused, for example a move sent while the axis
+# was busy. It stays set until 0CI and does not stop the axis, so it is no fault.
 _FAULT_STATUS_MASK = (
     SHORT_STATUS_ANY_ERROR
-    | SHORT_STATUS_RX_ERROR
     | SHORT_STATUS_STEP_FAILURE
     | SHORT_STATUS_ELECTRIC_FAILURE
 )
+
+# Seconds a reference run may take to show "running" before a still axis counts as done.
+_HOMING_START_GRACE_S = 1.0
 
 
 @dataclass(frozen=True)
@@ -321,6 +329,7 @@ class PhytronStageBackend:
         min_freq_hz: int = 100,
         max_freq_hz: int = 2500,
         home_freq_hz: int = 200,
+        steps_per_freq_unit: int = 8,
         serial_factory: Optional[Callable[..., Any]] = None,
     ) -> None:
         if mm_per_step <= 0.0:
@@ -329,6 +338,8 @@ class PhytronStageBackend:
             raise ValueError("step_sign must be -1 or 1")
         if home_direction not in ("-", "+"):
             raise ValueError("home_direction must be '-' or '+'")
+        if int(steps_per_freq_unit) < 1:
+            raise ValueError("steps_per_freq_unit must be at least 1")
 
         self._port = port
         self._baudrate = int(baudrate)
@@ -339,6 +350,9 @@ class PhytronStageBackend:
         self._min_freq_hz = int(min_freq_hz)
         self._max_freq_hz = int(max_freq_hz)
         self._home_freq_hz = max(self._min_freq_hz, min(self._max_freq_hz, int(home_freq_hz)))
+        # 0PF takes full steps per second, the 0PC counter counts microsteps: the axis
+        # runs at steps_per_freq_unit counter steps per 0PF unit (measured: 8).
+        self._steps_per_freq_unit = int(steps_per_freq_unit)
         self._serial_factory = serial_factory
 
         self._lock = threading.Lock()
@@ -348,6 +362,8 @@ class PhytronStageBackend:
         self._home_offset_steps = 0
         self._home_offset_set = False
         self._homing_in_progress = False
+        self._homing_started = 0.0
+        self._homing_seen_running = False
         self._is_homed = False
 
     def _mm_to_steps(self, mm: float) -> int:
@@ -356,8 +372,11 @@ class PhytronStageBackend:
     def _steps_to_mm(self, steps: int) -> float:
         return float((steps - self._home_offset_steps) * self._step_sign) * self._mm_per_step
 
+    def _mm_per_freq_unit(self) -> float:
+        return self._mm_per_step * self._steps_per_freq_unit
+
     def _speed_to_freq_hz(self, speed_mm_s: float) -> int:
-        raw_hz = int(round(abs(float(speed_mm_s)) / self._mm_per_step))
+        raw_hz = int(round(abs(float(speed_mm_s)) / self._mm_per_freq_unit()))
         return max(self._min_freq_hz, min(self._max_freq_hz, raw_hz))
 
     def estimate_duration_s(self, distance_mm: float, speed_mm_s: Optional[float] = None) -> float:
@@ -365,7 +384,7 @@ class PhytronStageBackend:
         freq_hz = (
             self._home_freq_hz if speed_mm_s is None else self._speed_to_freq_hz(speed_mm_s)
         )
-        return abs(float(distance_mm)) / (freq_hz * self._mm_per_step)
+        return abs(float(distance_mm)) / (freq_hz * self._mm_per_freq_unit())
 
     def _open_serial(self) -> Any:
         if self._serial_factory is not None:
@@ -478,6 +497,8 @@ class PhytronStageBackend:
             self._exchange_locked("0PF", str(self._home_freq_hz))
             self._exchange_locked(f"0GI{self._home_direction}", "?")
             self._homing_in_progress = True
+            self._homing_started = time.monotonic()
+            self._homing_seen_running = False
             self._is_homed = False
 
     def move_absolute(self, target_mm: float, speed_mm_s: float) -> None:
@@ -496,13 +517,13 @@ class PhytronStageBackend:
             self._exchange_locked("0PF", str(freq_hz))
             self._exchange_locked("0GR", str(steps))
 
-    def freerun(self, direction: str, freq_hz: int) -> None:
-        """Start continuous Phytron freerun (0GF+? or 0GF-?) at given step frequency (Hz)."""
+    def freerun(self, direction: str, speed_mm_s: float) -> None:
+        """Start continuous Phytron freerun (0GF+? or 0GF-?) at the given speed."""
         if direction not in ("+", "-"):
             raise ValueError("direction must be '+' or '-'")
-        clamped_hz = max(self._min_freq_hz, min(self._max_freq_hz, int(freq_hz)))
+        freq_hz = self._speed_to_freq_hz(speed_mm_s)
         with self._lock:
-            self._exchange_locked("0PF", str(clamped_hz))
+            self._exchange_locked("0PF", str(freq_hz))
             self._exchange_locked(f"0GF{direction}", "?")
 
     def stop_motion(self) -> None:
@@ -550,22 +571,26 @@ class PhytronStageBackend:
             if ss & SHORT_STATUS_COLDSTART:
                 self._is_homed = False
 
-            was_homing = self._homing_in_progress
-            if was_homing:
+            if self._homing_in_progress:
                 # Do not abort hardware homing (0GI+/0GI-) when touching the target initiator
                 if self._home_direction == "+":
                     limit_max_hit = False
                 else:
                     limit_min_hit = False
-                # Ignore transient AnyError (0x02) raised by initiator contact during homing
+                # Ignore transient AnyError raised by initiator contact during homing
                 if fault_code == SHORT_STATUS_ANY_ERROR:
                     fault_code = 0
-                if not is_moving:
+                if is_moving:
+                    self._homing_seen_running = True
+                elif (
+                    self._homing_seen_running
+                    or time.monotonic() - self._homing_started > _HOMING_START_GRACE_S
+                ):
+                    # The controller sets its counter at the initiator: that is the zero point.
                     self._homing_in_progress = False
                     if fault_code == 0:
-                        if not self._home_offset_set:
-                            self._home_offset_steps = self._last_raw_steps
-                            self._home_offset_set = True
+                        self._home_offset_steps = self._last_raw_steps
+                        self._home_offset_set = True
                         self._last_position_mm = self._steps_to_mm(self._last_raw_steps)
                         self._is_homed = True
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Dict, List
 
@@ -20,6 +21,7 @@ from ifm_bridge.adapters import (
     OP_MATEXPN,
     OP_RELHUMI,
     OP_WAVELENGTH,
+    SHORT_STATUS_ANY_ERROR,
     SHORT_STATUS_COLDSTART,
     SHORT_STATUS_ELECTRIC_FAILURE,
     SHORT_STATUS_INITIATOR_MINUS,
@@ -184,8 +186,9 @@ def test_phytron_stage_backend_commands_scaling_and_status() -> None:
     assert fake.written[-1] == compose_phytron_telegram("0PC", "?")
 
     # Verified against real LK5.Debug.log: 400 mm -> -72745 steps
+    # 0PF counts full steps: 11 mm/s / (0.00549863 mm * 8) = 250
     stage.move_absolute(400.0, speed_mm_s=11.0)
-    assert compose_phytron_telegram("0PF", "2000") in fake.written
+    assert compose_phytron_telegram("0PF", "250") in fake.written
     assert compose_phytron_telegram("0GA", "-72745") in fake.written
 
     status = stage.read_status()
@@ -196,8 +199,8 @@ def test_phytron_stage_backend_commands_scaling_and_status() -> None:
     assert status.fault_code == 0
 
     # Jog relative +40 mm -> -7275 steps (matches real log 40mm = -7275steps)
-    stage.jog(40.0, speed_mm_s=3.85)
-    assert compose_phytron_telegram("0PF", "700") in fake.written
+    stage.jog(40.0, speed_mm_s=5.5)
+    assert compose_phytron_telegram("0PF", "125") in fake.written
     assert compose_phytron_telegram("0GR", "-7275") in fake.written
 
     # Home lifecycle: Running -> stopped without fault sets is_homed=True
@@ -234,17 +237,81 @@ def test_phytron_stage_backend_commands_scaling_and_status() -> None:
     assert fake.written[-1] == compose_phytron_telegram("0CI", "?")
 
     # Manual freerun (0PF + 0GF+ / 0GF-) and manual stop (0H?)
-    stage.freerun("+", 2000)
-    assert fake.written[-2] == compose_phytron_telegram("0PF", "2000")
+    stage.freerun("+", 11.0)
+    assert fake.written[-2] == compose_phytron_telegram("0PF", "250")
     assert fake.written[-1] == compose_phytron_telegram("0GF+", "?")
-    stage.freerun("-", 700)
-    assert fake.written[-2] == compose_phytron_telegram("0PF", "700")
+    stage.freerun("-", 1.0)  # below the slowest frequency: clamped to phytron_min_freq_hz
+    assert fake.written[-2] == compose_phytron_telegram("0PF", "100")
     assert fake.written[-1] == compose_phytron_telegram("0GF-", "?")
     stage.stop_motion()
     assert fake.written[-1] == b"\x020H?:7D\x03"
 
     stage.disconnect()
     assert fake.closed is True
+
+
+def test_phytron_status_bits_measured_on_lab_controller() -> None:
+    """Short status bytes recorded on the real controller on 2026-12-09."""
+    fake = _FakeSerial()
+    stage = PhytronStageBackend(home_direction="+", serial_factory=lambda **kw: fake)
+    stage.connect()
+
+    fake.short_status = 0x01  # 0GR / 0GF in progress
+    assert stage.read_status().is_moving is True
+
+    fake.short_status = 0x43  # driving onto the plus initiator
+    status = stage.read_status()
+    assert status.limit_max_hit and not status.limit_min_hit
+    assert status.fault_code == SHORT_STATUS_ANY_ERROR
+
+    fake.short_status = 0x24  # resting on the minus initiator after a refused telegram
+    status = stage.read_status()
+    assert status.limit_min_hit and not status.limit_max_hit
+    assert not status.is_moving
+
+    fake.short_status = 0x20  # refused telegram only: no fault, no limit
+    status = stage.read_status()
+    assert status.fault_code == 0
+    assert not (status.limit_min_hit or status.limit_max_hit or status.is_moving)
+
+
+def test_phytron_homing_waits_for_the_axis_to_stop(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _FakeSerial()
+    stage = PhytronStageBackend(home_direction="+", serial_factory=lambda **kw: fake)
+    stage.connect()
+    fake.short_status = 0x00
+    stage.home()
+    fake.steps = 115000  # the fake zeroes on 0GI, the real counter only at the initiator
+    # The controller has not reported "running" yet: the start must not count as done.
+    status = stage.read_status()
+    assert status.is_homed is False
+
+    fake.short_status = 0x01
+    fake.steps = 40000
+    assert stage.read_status().is_homed is False
+
+    fake.short_status = 0x43  # initiator contact during homing is expected
+    status = stage.read_status()
+    assert status.fault_code == 0 and not status.limit_max_hit
+
+    fake.short_status = 0x00
+    fake.steps = 0  # the controller zeroes its counter at the initiator
+    status = stage.read_status()
+    assert status.is_homed is True
+    assert status.position_mm == pytest.approx(0.0)
+
+    # Already on the initiator: no motion at all, done after the grace time.
+    stage.home()
+    clock = [time.monotonic() + 5.0]
+    monkeypatch.setattr("ifm_bridge.adapters.time.monotonic", lambda: clock[0])
+    assert stage.read_status().is_homed is True
+
+
+def test_phytron_speed_uses_eight_counter_steps_per_frequency_unit() -> None:
+    stage = PhytronStageBackend(mm_per_step=0.00549863)
+    # 0PF500 measured 4000 counter steps/s = 22.0 mm/s
+    assert stage.estimate_duration_s(22.0, 22.0) == pytest.approx(1.0, rel=1e-3)
+    assert stage._speed_to_freq_hz(22.0) == 500
 
 
 def test_e1735a_backend_connect_zero_read_and_beam_loss() -> None:

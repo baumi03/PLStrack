@@ -12,6 +12,7 @@
   let isMockMode = false;
   let hwInfo = { ifmMode: "mock", stageMode: "mock", serialPort: "COM1" };
   let ifmDetected = false;
+  let tokenRejected = false;
   let warmupRemaining = WARMUP_SECONDS_LIVE;
   let warmupTimerId = null;
 
@@ -1299,6 +1300,10 @@
     }
     try {
       const status = await apiRequest("GET", "/api/status");
+      if (tokenRejected) {
+        tokenRejected = false;
+        showFeedback("", false);
+      }
       missedPolls = 0;
       updateConnectionBanner();
       renderStatus(status);
@@ -1308,6 +1313,8 @@
         updateConnectionBanner();
         setStatusPill(el.ifmStatusBadge, el.ifmStatusText, "Token ungültig", "danger", "HTTP 401");
         setStatusPill(el.stageStatusBadge, el.stageStatusText, "Token ungültig", "danger", "HTTP 401");
+        tokenRejected = true;
+        showFeedback("Session-Token ungültig: Bitte den Token prüfen und „Übernehmen“ klicken.", true);
         return;
       }
       missedPolls += 1;
@@ -1370,7 +1377,7 @@
   });
 
   el.homeBtn.addEventListener("click", function () {
-    runAction("POST", "/api/stage/home", {}, "Referenzfahrt abgeschlossen.");
+    runAction("POST", "/api/stage/home", {}, "Referenzfahrt gestartet.");
   });
 
   if (el.clearInitBtn) {
@@ -1442,7 +1449,7 @@
         target_mm: Number(el.moveTargetInput.value),
         speed_mm_s: Number(el.speedInput.value),
       },
-      "Manuelle Position angefahren."
+      "Fahrt zur Zielposition gestartet."
     );
   });
 
@@ -1454,7 +1461,7 @@
         delta_mm: -Math.abs(Number(el.jogStepInput.value)),
         speed_mm_s: Number(el.speedInput.value),
       },
-      "Jog − ausgeführt."
+      "Jog − gestartet."
     );
   });
 
@@ -1466,7 +1473,7 @@
         delta_mm: Math.abs(Number(el.jogStepInput.value)),
         speed_mm_s: Number(el.speedInput.value),
       },
-      "Jog + ausgeführt."
+      "Jog + gestartet."
     );
   });
 

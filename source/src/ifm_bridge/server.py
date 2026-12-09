@@ -634,6 +634,7 @@ def build_controller_from_config(config: Dict[str, Any]) -> BridgeController:
             min_freq_hz=int(config.get("phytron_min_freq_hz", 100)),
             max_freq_hz=int(config.get("phytron_max_freq_hz", 2500)),
             home_freq_hz=int(config.get("phytron_home_freq_hz", 200)),
+            steps_per_freq_unit=int(config.get("phytron_steps_per_freq_unit", 8)),
         )
     else:
         raise ValueError(f"Unsupported stage_mode: {stage_mode!r}")

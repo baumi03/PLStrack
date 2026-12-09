@@ -117,6 +117,8 @@ class BridgeController:
         self._soft_max_mm = float(soft_limits[1])
         self._target_tolerance_mm = float(self._config.get("target_tolerance_mm", 0.25))
         self._default_speed_mm_s = float(self._config.get("default_speed_mm_s", 100.0))
+        self._freerun_slow_mm_s = float(self._config.get("freerun_slow_mm_s", 5.0))
+        self._freerun_fast_mm_s = float(self._config.get("freerun_fast_mm_s", 10.0))
         self._min_beam_strength_pct = float(self._config.get("min_beam_strength_pct", 50.0))
         self._ifm_poll_hz = float(self._config.get("ifm_poll_hz", 20.0))
         self._stage_poll_hz = float(self._config.get("stage_poll_hz", 10.0))
@@ -1882,7 +1884,7 @@ class BridgeController:
         return self.get_status()
 
     def freerun_stage(self, direction: str, fast: bool = False) -> Dict[str, Any]:
-        """Start manual continuous freerun in IDLE (matches legacy LK5 f=700 / f=2000)."""
+        """Start manual continuous freerun in IDLE at the configured slow or fast speed."""
         if direction not in ("+", "-"):
             raise ValidationError("direction must be '+' or '-'")
         with self._state_lock:
@@ -1893,14 +1895,14 @@ class BridgeController:
                     f"current state is {self._sequence_state.value}"
                 )
 
-        freq_hz = 2000 if fast else 700
+        speed_mm_s = self._freerun_fast_mm_s if fast else self._freerun_slow_mm_s
         try:
             with self._stage_lock:
                 freerun_fn = getattr(self._stage, "freerun", None)
                 if not callable(freerun_fn):
                     raise HardwareError("Stage backend does not support freerun")
                 self._require_motion_permitted(motion_generation)
-                freerun_fn(direction, freq_hz)
+                freerun_fn(direction, speed_mm_s)
                 stage_status = self._stage.read_status()
         except HardwareError as exc:
             raise HardwareIOError(str(exc)) from exc
@@ -1908,7 +1910,7 @@ class BridgeController:
         with self._state_lock:
             self._latest_stage = stage_status
 
-        _LOGGER.info("Manual freerun started (dir=%s, freq=%d Hz)", direction, freq_hz)
+        _LOGGER.info("Manual freerun started (dir=%s, %.1f mm/s)", direction, speed_mm_s)
         return self.get_status()
 
     def stop_stage(self) -> Dict[str, Any]:
