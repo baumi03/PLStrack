@@ -1716,7 +1716,8 @@ class BridgeController:
     @staticmethod
     def validate_pillar(value: Any) -> int:
         """Return the pillar number 1..9 the PLS stands on."""
-        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= len(PILLARS_MM):
+        is_int = isinstance(value, int) and not isinstance(value, bool)
+        if not is_int or not 1 <= value <= len(PILLARS_MM):
             raise ValidationError(f"Standort des PLS: Pfeiler 1 bis {len(PILLARS_MM)}")
         return value
 

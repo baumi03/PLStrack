@@ -3,9 +3,9 @@ requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "ifm-bridge"
-version = "0.1.0"
-description = "Unified HP 5519A interferometer and DeMag LKS V2 linear stage hardware bridge"
+name = "plstrack"
+dynamic = ["version"]
+description = "Automation of the PLS calibration track: HP 5519A/E1735A interferometer, Phytron linear stage and profile laser scanner"
 requires-python = ">=3.8"
 dependencies = [
     "pyserial>=3.5",
@@ -17,6 +17,9 @@ dev = [
     "pytest>=7.4",
     "ruff>=0.4",
 ]
+
+[tool.setuptools.dynamic]
+version = { attr = "ifm_bridge.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src"]

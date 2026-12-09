@@ -10,6 +10,7 @@ from typing import Any, Dict, Iterator, List
 
 import pytest
 
+from ifm_bridge import __version__
 from ifm_bridge.controller import BridgeController, StateConflictError, ValidationError
 from ifm_bridge.hal import MockBackend
 from ifm_bridge.storage import ProjectManager
@@ -108,6 +109,7 @@ def test_check_runs_all_cycles_and_saves_csv_and_summary(rig: tuple) -> None:
     summary = json.loads(csv_path.with_suffix(".json").read_text(encoding="utf-8"))
     assert summary["message"] == "Abgeschlossen" and summary["summary"]["runs"] == 3
     assert summary["start_mm"] == 200.0 and summary["cycles"] == 3
+    assert summary["software_version"] == __version__
 
     artifacts = ProjectManager.list_artifacts(Path(status["active_project_path"]))
     assert artifacts["homing"][0]["name"] == csv_path.name

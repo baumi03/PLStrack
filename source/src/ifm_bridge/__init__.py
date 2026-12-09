@@ -1,4 +1,4 @@
-"""Hardware bridge package for HP 5519A interferometer and DeMag LKS V2 stage."""
+"""PLStrack: interferometer, Phytron stage and PLS automation for the calibration track."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import logging
 from pathlib import Path
 from typing import Any, Dict
 
+# Single source of the version: pyproject.toml, window title and run metadata read it.
 __version__ = "0.1.0"
 
 _LOGGER = logging.getLogger("ifm_bridge")

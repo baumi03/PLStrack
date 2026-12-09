@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import logging
+import os
 import secrets
 import sys
 import threading
@@ -12,7 +13,7 @@ from pathlib import Path
 from typing import Optional, Sequence
 from urllib.parse import quote
 
-from ifm_bridge import load_config
+from ifm_bridge import __version__, load_config
 from ifm_bridge.controller import HardwareIOError
 from ifm_bridge.server import (
     build_controller_from_config,
@@ -23,6 +24,14 @@ from ifm_bridge.server import main as server_main
 from ifm_bridge.storage import configure_logging
 
 _LOGGER = logging.getLogger("ifm_bridge.desktop")
+
+
+
+def webview_storage_dir() -> Path:
+    """Folder that keeps the window's localStorage (theme, layout, scale, volume)."""
+    base = os.environ.get("APPDATA") or str(Path.home())
+    return Path(base) / "PLStrack" / "webview"
+
 
 _MB_YESNO = 0x04
 _MB_ICONWARNING = 0x30
@@ -41,7 +50,9 @@ def parse_desktop_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespa
     """Parse CLI arguments for the standalone desktop application."""
     parser = argparse.ArgumentParser(
         prog="ifm_bridge",
-        description="Desktop application for interferometer, linear stage and profile laser scanner",
+        description=(
+            "Desktop application for interferometer, linear stage and profile laser scanner"
+        ),
     )
     parser.add_argument(
         "--config",
@@ -138,7 +149,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     try:
         import webview
 
-        title = "PLStrack – PLS-Prüfstrecken-Automation"
+        title = f"PLStrack {__version__} – PLS-Prüfstrecken-Automation"
         if server.mock_mode:
             title += " [Mock-Modus]"
 
@@ -150,7 +161,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             min_size=(960, 680),
             resizable=True,
         )
-        webview.start(gui="edgechromium")
+        # pywebview defaults to private mode, which drops the UI settings on every start.
+        storage_dir = webview_storage_dir()
+        storage_dir.mkdir(parents=True, exist_ok=True)
+        webview.start(gui="edgechromium", private_mode=False, storage_path=str(storage_dir))
     finally:
         server.shutdown()
         server.server_close()

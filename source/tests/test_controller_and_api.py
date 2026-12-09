@@ -13,6 +13,7 @@ from typing import Any, Callable, Dict, Optional, Tuple
 
 import pytest
 
+from ifm_bridge import __version__
 from ifm_bridge.ciddor import apply_air_compensation, compute_refractive_index
 from ifm_bridge.controller import BridgeController, StateConflictError
 from ifm_bridge.hal import (
@@ -528,6 +529,7 @@ def test_full_three_point_e2e_run_reset_storage_and_abort(tmp_path: Path) -> Non
         assert meta["calibration_ref_id"] == "calib_2026_12"
         assert meta["sign_relative_to_tls"] == 1
         assert "git_commit" in meta
+        assert meta["software_version"] == __version__
 
         with (run_dir / "sequence.csv").open("r", encoding="utf-8") as handle:
             reader = csv.DictReader(handle)
@@ -665,3 +667,17 @@ def test_stage_only_mode_when_ifm_offline_at_start(tmp_path: Path) -> None:
             ctrl.zero_interferometer()
     finally:
         ctrl.stop()
+
+
+def test_version_has_one_source_and_ui_settings_persist(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """pyproject reads the version from the package; the window keeps localStorage on disk."""
+    from ifm_bridge.desktop import webview_storage_dir
+
+    pyproject = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text("utf-8")
+    assert 'version = { attr = "ifm_bridge.__version__" }' in pyproject
+    assert len(__version__.split(".")) == 3
+
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    assert webview_storage_dir() == tmp_path / "PLStrack" / "webview"

@@ -14,6 +14,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any, Deque, Dict, List, Optional
 
+from ifm_bridge import __version__
 from ifm_bridge.hal import utc_now_iso
 
 CSV_COLUMNS: List[str] = [
@@ -386,8 +387,10 @@ class HomingCheckStorage:
         with self._lock:
             if self.summary_path.exists():
                 raise FileExistsError(f"{self.summary_path} already exists")
+            record = {**summary, "software_version": __version__}
             self.summary_path.write_text(
-                json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8"
+                json.dumps(record, indent=2, ensure_ascii=False),
+                encoding="utf-8",
             )
 
 
@@ -449,6 +452,7 @@ class RunStorage:
                 "hz": float(abbe_offset_mm.get("hz", 0.0)),
             },
             "operator": operator.strip(),
+            "software_version": __version__,
             "git_commit": resolved_commit,
         }
         if pls_pillar is not None:

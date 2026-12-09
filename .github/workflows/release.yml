@@ -1,0 +1,50 @@
+name: Release
+
+# Pushing a tag such as v0.1.0 builds PLStrack.exe and attaches it to a GitHub release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Check tag against package version
+        shell: pwsh
+        working-directory: source
+        run: |
+          $version = uv run --frozen --python 3.12 python -c "import ifm_bridge; print(ifm_bridge.__version__)"
+          if ("v$($version.Trim())" -ne "${{ github.ref_name }}") {
+            throw "Tag ${{ github.ref_name }} does not match ifm_bridge.__version__ = $version"
+          }
+
+      - name: Test
+        working-directory: source
+        run: uv run --frozen --python 3.12 --extra dev python -m pytest -q
+
+      - name: Build PLStrack.exe
+        shell: pwsh
+        run: |
+          # Start from the default config instead of the one checked in for the lab laptop.
+          Remove-Item build/config.json -ErrorAction SilentlyContinue
+          ./source/build_exe.ps1
+
+      - name: Package and publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $name = "PLStrack-${{ github.ref_name }}-win32"
+          New-Item -ItemType Directory $name | Out-Null
+          # The Keysight E1735A DLLs are not redistributed: copy them from the driver installation.
+          Copy-Item build/PLStrack.exe, build/config.json, build/Start_Mock.bat $name
+          Compress-Archive -Path $name -DestinationPath "$name.zip"
+          gh release create "${{ github.ref_name }}" "$name.zip" `
+            --title "PLStrack ${{ github.ref_name }}" `
+            --notes "Changes: see CHANGELOG.md. Copy E1735A.DLL and E1735ACORE.DLL from the Keysight driver installation next to PLStrack.exe."

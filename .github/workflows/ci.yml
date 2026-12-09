@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.8 = Windows 7 lab PC (path B), 3.12 = Windows 11 desktop build (path A)
+        python: ["3.8", "3.12"]
+    defaults:
+      run:
+        working-directory: source
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Ruff
+        run: uv run --frozen --python ${{ matrix.python }} --extra dev ruff check .
+      - name: Pytest
+        run: uv run --frozen --python ${{ matrix.python }} --extra dev python -m pytest -q
