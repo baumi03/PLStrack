@@ -1712,16 +1712,12 @@ class BridgeController:
         if previous is not None:
             previous.shutdown()
 
-    def control_scanner_head(
-        self, action: str, angle_deg: Any = None, cables_confirmed: bool = False
-    ) -> Dict[str, Any]:
+    def control_scanner_head(self, action: str, angle_deg: Any = None) -> Dict[str, Any]:
         """Align the scan head by hand: initialize, move, hold or release."""
         scanner = self._scanner
         if scanner is None:
             raise StateConflictError("PLS ist auf 'Manuell' eingestellt")
         angle = self._validate_finite_float(angle_deg, "angle_deg") if action == "move" else None
-        if action in ("initialize", "move") and cables_confirmed is not True:
-            raise ValidationError("Kabel am drehenden Scankopf müssen bestätigt werden")
         with self._state_lock:
             if (
                 self._sequence_state not in (SequenceState.IDLE, SequenceState.COMPLETED)

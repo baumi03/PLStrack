@@ -350,7 +350,6 @@ class BridgeRequestHandler(BaseHTTPRequestHandler):
             return ctrl.control_scanner_head(
                 action=str(payload.get("action", "")),
                 angle_deg=payload.get("angle_deg"),
-                cables_confirmed=payload.get("cables_confirmed") is True,
             )
         if path == "/api/scanner/head/stop":
             return ctrl.stop_scanner_head()

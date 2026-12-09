@@ -161,7 +161,6 @@
     headInfo: document.getElementById("head-info"),
     headLock: document.getElementById("head-lock"),
     headControls: document.getElementById("head-controls"),
-    headCablesCheck: document.getElementById("head-cables-check"),
     headSlider: document.getElementById("head-slider"),
     headTarget: document.getElementById("head-target"),
     headMoveBtn: document.getElementById("head-move-btn"),
@@ -280,39 +279,19 @@
         "danger",
         "Motorschiebetisch (" + stageModeLabel + "): Keine Kommunikation"
       );
-    } else if (status.stage.limit_min_hit || status.stage.limit_max_hit) {
-      setStatusPill(
-        el.stageStatusBadge,
-        el.stageStatusText,
-        "Endschalter",
-        "danger",
-        "Motorschiebetisch (" + stageModeLabel + "): Hardware-Endschalter aktiv"
-      );
-    } else if (status.stage.fault_code && status.stage.fault_code !== 0) {
-      setStatusPill(
-        el.stageStatusBadge,
-        el.stageStatusText,
-        "Störung (" + status.stage.fault_code + ")",
-        "danger",
-        "Motorschiebetisch (" + stageModeLabel + "): Controller-Fehlercode " + status.stage.fault_code
-      );
-    } else if (status.stage.is_moving) {
-      setStatusPill(
-        el.stageStatusBadge,
-        el.stageStatusText,
-        "Fährt",
-        "warn",
-        "Motorschiebetisch (" + stageModeLabel + "): Position " + fmt(status.stage.position_mm, 2) + " mm"
-      );
     } else {
-      const label = hwInfo.stageMode === "mock" ? "Mock" : "Bereit";
-      const homedTxt = status.stage.is_homed ? "referenziert" : "unreferenziert";
+      // The tile shows only the connection. Limit switches, controller faults and motion
+      // appear in the stage panel and the fault banner; the tooltip keeps the details.
+      const label = hwInfo.stageMode === "mock" ? "Mock" : "Verbunden";
+      const details = [status.stage.is_homed ? "referenziert" : "unreferenziert"];
+      if (status.stage.limit_min_hit || status.stage.limit_max_hit) { details.push("Endschalter aktiv"); }
+      if (status.stage.fault_code) { details.push("Controller-Fehlercode " + status.stage.fault_code); }
       setStatusPill(
         el.stageStatusBadge,
         el.stageStatusText,
         label,
         "ok",
-        "Motorschiebetisch (" + stageModeLabel + "): Stillstand, " + homedTxt
+        "Motorschiebetisch (" + stageModeLabel + "): " + details.join(", ")
       );
     }
   }
@@ -415,7 +394,6 @@
     const head = scanner.head || { angle_deg: null };
     const noRun = ["IDLE", "COMPLETED"].includes(seqState) && (status.fault_state || "NONE") === "NONE";
     const ready = Boolean(scanner.connected) && noRun && !scanner.busy;
-    const cables = el.headCablesCheck.checked && Boolean(scanner.connected);
     let lock = head.error || "";
     if (scanner.mode === "manual") {
       lock = "PLS-Modus „Manuell“: Den PLS direkt am Gerät ausrichten.";
@@ -432,10 +410,8 @@
       ? (head.action ? "Motor wird initialisiert" : "")
       : "Horizontal " + fmt(head.angle_deg, 3) + "°" + (head.action === "move" ? " | dreht" : "") + (head.holding ? " | gehalten" : "");
 
-    if (!scanner.connected) { el.headCablesCheck.checked = false; }
-    el.headCablesCheck.disabled = !scanner.connected || !noRun;
-    el.headStepBtns.forEach(function (btn) { btn.disabled = !(ready && cables && head.referenced); });
-    el.headMoveBtn.disabled = el.headInitBtn.disabled = !(ready && cables);
+    el.headStepBtns.forEach(function (btn) { btn.disabled = !(ready && head.referenced); });
+    el.headMoveBtn.disabled = el.headInitBtn.disabled = !ready;
     el.headSlider.disabled = el.headTarget.disabled = !ready;
     el.headHoldBtn.disabled = !ready || !head.referenced;
     el.headHoldBtn.setAttribute("aria-pressed", String(Boolean(head.holding)));
@@ -449,7 +425,6 @@
     runAction("POST", "/api/scanner/head", {
       action: action,
       angle_deg: angle,
-      cables_confirmed: el.headCablesCheck.checked,
     });
   }
 
@@ -1002,7 +977,6 @@
   async function setPlsPillar(pillar) {
     if (pillar !== lastStatus.pls_pillar) {
       // The cables have to be checked again at the new place.
-      el.headCablesCheck.checked = false;
       el.cablesCheck.checked = false;
       await runAction("POST", "/api/settings", { pls_pillar: pillar }, "Standort des PLS: Pfeiler P" + pillar + ".");
     }
@@ -1572,7 +1546,6 @@
     input.addEventListener("input", function () { if (lastStatus) { renderStatus(lastStatus); } });
   });
 
-  el.headCablesCheck.addEventListener("change", function () { if (lastStatus) { renderStatus(lastStatus); } });
   el.headSlider.addEventListener("input", function () { setHeadTarget(el.headSlider.valueAsNumber); });
   el.headTarget.addEventListener("input", function () {
     if (Number.isFinite(el.headTarget.valueAsNumber)) { el.headSlider.value = el.headTarget.value; }
