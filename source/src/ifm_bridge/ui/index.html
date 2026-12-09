@@ -195,6 +195,28 @@
               <label>Kalibrier-Referenz<input id="calib-ref-input" type="text" placeholder="optional"></label>
             </div>
           </details>
+
+          <details class="section" data-section="stage-zero">
+            <summary>Nullstellung prüfen <span id="hc-info" class="summary-info">–</span></summary>
+            <p class="hint-inline">Fährt mehrmals auf die Startposition und wieder in die Referenzfahrt. Das Interferometer misst, wo jede Referenzfahrt endet, als Abweichung zur ersten. STOP beendet die Prüfung. Ergebnis im aktiven Projekt unter raw/homing.</p>
+            <div class="pos-row">
+              <label>Fahrten<input id="hc-cycles-input" type="number" min="1" max="50" step="1" value="10"></label>
+              <label>Start [mm]<input id="hc-start-input" type="number" min="10" max="4500" step="1" value="200"></label>
+              <label>v [mm/s]<input id="hc-speed-input" type="number" min="1" max="100" step="1" value="10"></label>
+            </div>
+            <div class="pos-row pos-row-2">
+              <button id="hc-start-btn" type="button" class="btn btn-primary" data-idle-only="1">Prüfung starten</button>
+              <button id="hc-stop-btn" type="button" class="btn btn-warning">Abbrechen</button>
+            </div>
+            <p id="hc-status" class="hint-inline">–</p>
+            <div class="hc-table-wrap">
+              <table>
+                <thead><tr><th>#</th><th>Start (IFM) [mm]</th><th>&Delta; Null [&micro;m]</th><th>&sigma; [&micro;m]</th><th>Dauer [s]</th></tr></thead>
+                <tbody id="hc-rows"><tr><td colspan="5" class="muted">Noch keine Prüfung.</td></tr></tbody>
+              </table>
+            </div>
+            <p id="hc-summary" class="mono hc-summary">–</p>
+          </details>
         </div>
       </section>
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
+import statistics
 import threading
 import time
 from collections import deque
@@ -26,7 +27,12 @@ from ifm_bridge.hal import (
     utc_now_iso,
 )
 from ifm_bridge.scanner import ScanJob, ScannerError, ScanPhase, ScanRunner, ScanSettings
-from ifm_bridge.storage import ManualMeasurementStorage, ProjectManager, RunStorage
+from ifm_bridge.storage import (
+    HomingCheckStorage,
+    ManualMeasurementStorage,
+    ProjectManager,
+    RunStorage,
+)
 
 _LOGGER = logging.getLogger("ifm_bridge.controller")
 
@@ -39,7 +45,15 @@ ACTIVE_SEQUENCE_STATES = {
     SequenceState.POST_SCAN_VERIFY,
     SequenceState.PAUSED,
 }
+# A lost beam stops the stage in these states.
+BEAM_GUARDED_STATES = ACTIVE_SEQUENCE_STATES | {SequenceState.HOMING_CHECK}
 MAX_SCAN_REPETITIONS = 20
+# Zero point check: repeated reference runs, each started from the same position.
+HOMING_CHECK_MAX_CYCLES = 50
+HOMING_CHECK_MIN_START_MM = 10.0
+HOMING_CHECK_DWELL_S = 1.0  # wait after each stop before averaging
+HOMING_CHECK_START_GRACE_S = 1.5  # time for the stage poll to report a started motion
+HOMING_CHECK_SAMPLES = 20  # interferometer samples averaged per position (1 s at 20 Hz)
 # A planned run never starts late, e.g. after the computer woke up from sleep.
 MAX_PLAN_DELAY_S = 30.0
 MAX_PLAN_SPAN_S = 30 * 86400.0
@@ -196,6 +210,14 @@ class BridgeController:
         self._project_manager = ProjectManager(Path(self._config["data_dir"]))
         default_proj = self._project_manager.ensure_default_project()
         self._active_project_id: str = str(default_proj["project_id"])
+
+        # Zero point check (repeated reference runs); see start_homing_check()
+        self._homing_check: Dict[str, Any] = {}
+        self._homing_check_cancel: bool = False
+        self._hc_dwell_s = float(self._config.get("homing_check_dwell_s", HOMING_CHECK_DWELL_S))
+        self._hc_grace_s = float(
+            self._config.get("homing_check_start_grace_s", HOMING_CHECK_START_GRACE_S)
+        )
 
         # Manual ad-hoc measurement session state
         self._manual_storage: Optional[ManualMeasurementStorage] = None
@@ -691,7 +713,7 @@ class BridgeController:
                         )
 
                 if (
-                    self._sequence_state in ACTIVE_SEQUENCE_STATES
+                    self._sequence_state in BEAM_GUARDED_STATES
                     and not self._is_beam_sample_ok(ifm_sample)
                 ):
                     beam_lost_in_active = True
@@ -1102,6 +1124,11 @@ class BridgeController:
                 "stage": self._latest_stage.to_dict() if self._latest_stage is not None else None,
                 "recent_steps": list(self._recent_steps),
                 "manual_measurements": list(self._manual_measurements),
+                "homing_check": (
+                    dict(self._homing_check, rows=list(self._homing_check.get("rows", [])))
+                    if self._homing_check
+                    else None
+                ),
                 "manual_csv_path": (
                     str(self._manual_storage.csv_path) if self._manual_storage else None
                 ),
@@ -1761,6 +1788,10 @@ class BridgeController:
     def abort_sequence(self) -> Dict[str, Any]:
         """Abort active measurement run, stop motor, log ABORTED row, and return to IDLE."""
         with self._state_lock:
+            homing_check = self._sequence_state == SequenceState.HOMING_CHECK
+        if homing_check:
+            return self.stop_homing_check()
+        with self._state_lock:
             if self._sequence_state not in ACTIVE_SEQUENCE_STATES:
                 raise StateConflictError(
                     f"No active sequence to abort in state {self._sequence_state.value}"
@@ -2019,6 +2050,296 @@ class BridgeController:
             self._manual_storage = None
             self._manual_measurements = []
         return self.get_status()
+
+    # --- Zero point check: repeated reference runs ---
+
+    def start_homing_check(
+        self,
+        cycles: Any = 10,
+        start_mm: Any = 200.0,
+        speed_mm_s: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Run ``cycles`` reference runs, each started from ``start_mm``, in the background.
+
+        The interferometer measures where each reference run ends. The deviations are
+        given relative to the first reference run, so the result does not depend on when
+        the interferometer was zeroed. Every STOP, fault or beam loss ends the check.
+        """
+        if isinstance(cycles, bool) or not isinstance(cycles, (int, float)):
+            raise ValidationError("Anzahl der Referenzfahrten muss eine Zahl sein")
+        if int(cycles) != cycles or not 1 <= int(cycles) <= HOMING_CHECK_MAX_CYCLES:
+            raise ValidationError(
+                f"Anzahl der Referenzfahrten: 1 bis {HOMING_CHECK_MAX_CYCLES}"
+            )
+        n_cycles = int(cycles)
+        start = self._validate_finite_float(start_mm, "start_mm")
+        self._validate_soft_limit(start)
+        if start - self._soft_min_mm < HOMING_CHECK_MIN_START_MM:
+            raise ValidationError(
+                f"Startposition mindestens {HOMING_CHECK_MIN_START_MM:.0f} mm "
+                "vom Nullpunkt entfernt wählen"
+            )
+        speed = self._validate_speed(speed_mm_s)
+
+        with self._state_lock:
+            if self._sequence_state != SequenceState.IDLE or self._fault_state != FaultState.NONE:
+                raise StateConflictError(
+                    f"Nullstellungsprüfung nur im Zustand IDLE möglich "
+                    f"(aktuell {self._sequence_state.value})"
+                )
+            self._require_no_plan_locked()
+            if not self._ifm_connected:
+                raise StateConflictError("Interferometer ist nicht verbunden")
+            if self._latest_ifm is None or not self._is_beam_sample_ok(self._latest_ifm):
+                raise StateConflictError("Nullstellungsprüfung gesperrt: Strahl ungültig")
+            data_dir = self._active_data_dir()
+
+        storage = HomingCheckStorage.create(data_dir)
+        with self._state_lock:
+            if self._sequence_state != SequenceState.IDLE or self._fault_state != FaultState.NONE:
+                raise StateConflictError("Zustand hat sich geändert, bitte erneut starten")
+            generation = self._motion_generation
+            self._sequence_state = SequenceState.HOMING_CHECK
+            self._homing_check_cancel = False
+            self._homing_check = {
+                "active": True,
+                "cycles": n_cycles,
+                "start_mm": start,
+                "speed_mm_s": speed,
+                "cycle": 0,
+                "phase": "Referenzfahrt",
+                "started_utc": utc_now_iso(),
+                "project_id": self._active_project_id,
+                "csv_path": str(storage.csv_path),
+                "reference_ifm_mm": None,
+                "rows": [],
+                "summary": None,
+                "message": "",
+            }
+
+        threading.Thread(
+            target=self._homing_check_worker,
+            args=(storage, n_cycles, start, speed, generation),
+            name="homing-check",
+            daemon=True,
+        ).start()
+        _LOGGER.info(
+            "Zero point check started (%d runs from %.1f mm at %.1f mm/s)",
+            n_cycles,
+            start,
+            speed,
+        )
+        return self.get_status()
+
+    def stop_homing_check(self) -> Dict[str, Any]:
+        """End a running zero point check and halt the stage."""
+        with self._state_lock:
+            if self._sequence_state != SequenceState.HOMING_CHECK:
+                raise StateConflictError("Keine Nullstellungsprüfung aktiv")
+            self._homing_check_cancel = True
+        return self.stop_stage()
+
+    class _HomingCheckEnded(Exception):
+        """Raised inside the worker when the check must end early."""
+
+    def _hc_check_running(self, generation: int) -> None:
+        """Raise _HomingCheckEnded if a STOP, fault or cancel request ended the check."""
+        with self._state_lock:
+            if self._sequence_state != SequenceState.HOMING_CHECK:
+                detail = self._fault_detail or self._sequence_state.value
+                raise self._HomingCheckEnded(f"Beendet durch Fehlersperre: {detail}")
+            if self._homing_check_cancel:
+                raise self._HomingCheckEnded("Abgebrochen")
+            if self._stops_in_progress or self._motion_generation != generation:
+                raise self._HomingCheckEnded("Beendet durch STOP")
+
+    def _hc_set(self, **fields: Any) -> None:
+        with self._state_lock:
+            self._homing_check.update(fields)
+
+    def _hc_wait(self, seconds: float, generation: int) -> None:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            self._hc_check_running(generation)
+            if self._stop_event.wait(0.05):
+                raise self._HomingCheckEnded("Programm beendet")
+
+    def _hc_motion(self, generation: int, homing: bool, target_mm: float, speed: float) -> float:
+        """Send one motion, wait until the axis stands still again; return its duration."""
+        self._hc_check_running(generation)
+        with self._state_lock:
+            timeout_s = (
+                self._homing_timeout_locked()
+                if homing
+                else self._motion_timeout_locked(
+                    abs(target_mm - (self._latest_stage.position_mm if self._latest_stage else 0)),
+                    speed,
+                )
+            )
+        try:
+            with self._stage_lock:
+                self._require_motion_permitted(generation)
+                if homing:
+                    self._stage.home()
+                else:
+                    self._stage.move_absolute(target_mm, speed)
+                status = self._stage.read_status()
+        except StateConflictError as exc:
+            raise self._HomingCheckEnded("Beendet durch STOP") from exc
+        with self._state_lock:
+            self._latest_stage = status
+
+        started = time.monotonic()
+        seen_moving = status.is_moving
+        while True:
+            self._hc_wait(0.05, generation)
+            with self._state_lock:
+                stage = self._latest_stage
+            elapsed = time.monotonic() - started
+            if stage is None:
+                continue
+            seen_moving = seen_moving or stage.is_moving
+            # The poll thread may not have seen the motion yet: give it the grace time.
+            if not stage.is_moving and (seen_moving or elapsed > self._hc_grace_s):
+                break
+            if elapsed > timeout_s:
+                self.stop_stage()
+                raise self._HomingCheckEnded(
+                    f"Zeitlimit überschritten ({timeout_s:.0f} s)"
+                )
+        if homing and not stage.is_homed:
+            raise self._HomingCheckEnded("Referenzfahrt nicht abgeschlossen")
+        return elapsed
+
+    def _hc_measure(self, generation: int) -> Dict[str, Any]:
+        """Wait, then average fresh interferometer samples at the current position."""
+        self._hc_wait(self._hc_dwell_s, generation)
+        values: List[float] = []
+        beam_min = math.inf
+        last_seq = -1
+        ifm: Optional[InterferometerSample] = None
+        env: Optional[EnvSample] = None
+        deadline = time.monotonic() + 10.0
+        while len(values) < HOMING_CHECK_SAMPLES:
+            self._hc_wait(0.02, generation)
+            with self._state_lock:
+                seq = self._ifm_sample_seq
+                ifm = self._latest_ifm
+                env = self._latest_env
+                stage = self._latest_stage
+            if seq == last_seq or ifm is None:
+                if time.monotonic() > deadline:
+                    raise self._HomingCheckEnded("Keine Messwerte vom Interferometer")
+                continue
+            last_seq = seq
+            if not self._is_beam_sample_ok(ifm):
+                raise self._HomingCheckEnded("Strahl ungültig")
+            values.append(ifm.distance_mm)
+            beam_min = min(beam_min, ifm.beam_strength_pct)
+        return {
+            "ifm_mm": statistics.mean(values),
+            "ifm_sd_um": statistics.stdev(values) * 1000.0,
+            "stage_mm": stage.position_mm if stage is not None else None,
+            "is_homed": bool(stage.is_homed) if stage is not None else False,
+            "beam_min_pct": beam_min,
+            "env": env,
+        }
+
+    @staticmethod
+    def _hc_summary(rows: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        """Statistics of the zero point deviations (empirical sd with n - 1)."""
+        dev = [float(r["home_deviation_um"]) for r in rows]
+        if not dev:
+            return None
+        at_start = [float(r["ifm_at_start_mm"]) for r in rows]
+        return {
+            "runs": len(dev),
+            "mean_um": statistics.mean(dev),
+            "sd_um": statistics.stdev(dev) if len(dev) > 1 else 0.0,
+            "min_um": min(dev),
+            "max_um": max(dev),
+            "range_um": max(dev) - min(dev),
+            "start_ifm_mean_mm": statistics.mean(at_start),
+            "start_ifm_sd_um": statistics.stdev(at_start) * 1000.0 if len(at_start) > 1 else 0.0,
+        }
+
+    def _homing_check_worker(
+        self,
+        storage: HomingCheckStorage,
+        n_cycles: int,
+        start_mm: float,
+        speed: float,
+        generation: int,
+    ) -> None:
+        message = "Abgeschlossen"
+        rows: List[Dict[str, Any]] = []
+        reference: Optional[float] = None
+        try:
+            self._hc_set(cycle=0, phase="Referenzfahrt")
+            self._hc_motion(generation, True, 0.0, speed)
+            ref = self._hc_measure(generation)
+            reference = ref["ifm_mm"]
+            self._hc_set(reference_ifm_mm=reference)
+
+            for k in range(1, n_cycles + 1):
+                self._hc_set(cycle=k, phase=f"Fahrt auf {start_mm:g} mm")
+                self._hc_motion(generation, False, start_mm, speed)
+                at_start = self._hc_measure(generation)
+                self._hc_set(phase="Referenzfahrt")
+                duration = self._hc_motion(generation, True, 0.0, speed)
+                at_home = self._hc_measure(generation)
+                env = at_home["env"]
+                row = {
+                    "run": k,
+                    "timestamp_utc": utc_now_iso(),
+                    "start_target_mm": start_mm,
+                    "stage_at_start_mm": at_start["stage_mm"],
+                    "ifm_at_start_mm": at_start["ifm_mm"],
+                    "ifm_sd_at_start_um": at_start["ifm_sd_um"],
+                    "stage_at_home_mm": at_home["stage_mm"],
+                    "ifm_at_home_mm": at_home["ifm_mm"],
+                    "home_deviation_um": (at_home["ifm_mm"] - reference) * 1000.0,
+                    "ifm_sd_at_home_um": at_home["ifm_sd_um"],
+                    "home_duration_s": duration,
+                    "is_homed": at_home["is_homed"],
+                    "beam_min_pct": min(at_start["beam_min_pct"], at_home["beam_min_pct"]),
+                    "temp_c": env.temp_c if env is not None else None,
+                    "pressure_hpa": env.pressure_hpa if env is not None else None,
+                    "rh_pct": env.rh_pct if env is not None else None,
+                }
+                storage.append_row(row)
+                rows.append(row)
+                with self._state_lock:
+                    self._homing_check["rows"] = list(rows)
+                    self._homing_check["summary"] = self._hc_summary(rows)
+        except self._HomingCheckEnded as exc:
+            message = str(exc)
+        except HardwareError as exc:
+            message = f"Hardwarefehler: {exc}"
+            self._latch_fault(FaultState.COMM_ERROR, f"Nullstellungsprüfung: {exc}", True)
+        except Exception as exc:  # pragma: no cover - defensive: never leave the state set
+            _LOGGER.exception("Zero point check failed")
+            message = f"Fehler: {exc}"
+
+        summary = self._hc_summary(rows)
+        with self._state_lock:
+            if self._sequence_state == SequenceState.HOMING_CHECK:
+                self._sequence_state = SequenceState.IDLE
+            self._homing_check.update(active=False, phase="", summary=summary, message=message)
+            record = dict(self._homing_check, rows=None)
+        record.pop("rows", None)
+        record["ended_utc"] = utc_now_iso()
+        try:
+            storage.write_summary(record)
+        except Exception as exc:
+            _LOGGER.warning("Zero point check summary not written: %s", exc)
+        _LOGGER.info(
+            "Zero point check ended (%s): %d/%d runs, sd %s um",
+            message,
+            len(rows),
+            n_cycles,
+            f"{summary['sd_um']:.1f}" if summary else "-",
+        )
 
     def create_project(self, name: str, description: str = "") -> Dict[str, Any]:
         """Create a new project folder and immediately select it (only in IDLE)."""

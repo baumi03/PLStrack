@@ -306,6 +306,14 @@ class BridgeRequestHandler(BaseHTTPRequestHandler):
                 direction=str(payload.get("direction", "")),
                 fast=bool(payload.get("fast", False)),
             )
+        if path == "/api/homing-check/start":
+            return ctrl.start_homing_check(
+                cycles=payload.get("cycles", 10),
+                start_mm=payload.get("start_mm", 200.0),
+                speed_mm_s=payload.get("speed_mm_s"),
+            )
+        if path == "/api/homing-check/stop":
+            return ctrl.stop_homing_check()
         if path == "/api/stage/stop":
             return ctrl.stop_stage()
         if path == "/api/manual/measure":

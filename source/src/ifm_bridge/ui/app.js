@@ -20,6 +20,15 @@
     ifmStatusBadge: document.getElementById("ifm-status-badge"),
     ifmStatusText: document.getElementById("ifm-status-text"),
     stageStatusBadge: document.getElementById("stage-status-badge"),
+    hcInfo: document.getElementById("hc-info"),
+    hcCyclesInput: document.getElementById("hc-cycles-input"),
+    hcStartInput: document.getElementById("hc-start-input"),
+    hcSpeedInput: document.getElementById("hc-speed-input"),
+    hcStartBtn: document.getElementById("hc-start-btn"),
+    hcStopBtn: document.getElementById("hc-stop-btn"),
+    hcStatus: document.getElementById("hc-status"),
+    hcRows: document.getElementById("hc-rows"),
+    hcSummary: document.getElementById("hc-summary"),
     stageStatusText: document.getElementById("stage-status-text"),
     tokenInput: document.getElementById("token-input"),
     tokenSaveBtn: document.getElementById("token-save-btn"),
@@ -652,6 +661,7 @@
     READY_FOR_TLS: "Bereit für Scan",
     POST_SCAN_VERIFY: "Kontrollmessung",
     PAUSED: "Pausiert",
+    HOMING_CHECK: "Nullstellungsprüfung",
     COMPLETED: "Abgeschlossen",
     FAULT_LATCHED: "Fehlersperre",
   };
@@ -738,7 +748,7 @@
     el.confirmScanBtn.disabled = seqState !== "READY_FOR_TLS" || Boolean(status.scanner && status.scanner.automatic_run);
     renderScanner(status, seqState, isIdle);
     el.retryStepBtn.disabled = !(seqState === "POST_SCAN_VERIFY" && status.awaiting_retry);
-    el.abortSeqBtn.disabled = !isActiveSeq;
+    el.abortSeqBtn.disabled = !(isActiveSeq || seqState === "HOMING_CHECK");
     el.resetSeqBtn.disabled = seqState !== "COMPLETED";
 
     const showRetryBanner = seqState === "POST_SCAN_VERIFY" && Boolean(status.awaiting_retry);
@@ -753,6 +763,7 @@
 
     renderStepsTable(status.recent_steps || []);
     renderManualTable(status.manual_measurements || [], status.manual_csv_path || null);
+    renderHomingCheck(status.homing_check, seqState);
     renderProjects(status.projects || [], status.active_project_id || "Standard", isIdle);
     renderProjectHistory(status.project_artifacts || null);
     renderRailViz(status);
@@ -840,8 +851,9 @@
     }
     const runs = artifacts.runs || [];
     const manual = artifacts.manual || [];
+    const homing = artifacts.homing || [];
     el.projectHistorySummary.textContent =
-      runs.length + " Messreihen · " + manual.length + " manuelle CSVs";
+      runs.length + " Messreihen · " + manual.length + " manuelle CSVs · " + homing.length + " Nullstellungsprüfungen";
 
     const key = JSON.stringify(artifacts);
     if (key === lastHistoryKey) {
@@ -849,7 +861,7 @@
     }
     lastHistoryKey = key;
 
-    if (runs.length === 0 && manual.length === 0) {
+    if (runs.length === 0 && manual.length === 0 && homing.length === 0) {
       el.projectHistoryList.textContent = "Noch keine gespeicherten Dateien in diesem Projekt.";
       return;
     }
@@ -865,6 +877,57 @@
       div.className = "history-item";
       div.innerHTML = "<span>Manuell: <strong>" + m.name + "</strong></span><span class='mono'>" + m.rows + " Punkte</span>";
       el.projectHistoryList.appendChild(div);
+    });
+    homing.forEach(function (h) {
+      const div = document.createElement("div");
+      div.className = "history-item";
+      div.innerHTML = "<span>Nullstellung: <strong>" + h.name + "</strong></span><span class='mono'>" + h.rows + " Fahrten</span>";
+      el.projectHistoryList.appendChild(div);
+    });
+  }
+
+  // --- Zero point check (repeated reference runs) ---
+  let lastHomingRowsKey = "";
+  function renderHomingCheck(hc, seqState) {
+    const running = seqState === "HOMING_CHECK";
+    el.hcStopBtn.disabled = !running;
+    [el.hcCyclesInput, el.hcStartInput, el.hcSpeedInput].forEach(function (input) { input.disabled = running; });
+    if (!hc) {
+      el.hcInfo.textContent = "";
+      el.hcStatus.textContent = "Strahl muss an Nullpunkt und Startposition gültig sein.";
+      return;
+    }
+    const rows = hc.rows || [];
+    const s = hc.summary;
+    el.hcInfo.textContent = running
+      ? "Fahrt " + hc.cycle + "/" + hc.cycles
+      : (s ? "σ " + fmt(s.sd_um, 1) + " µm" : "");
+    el.hcStatus.textContent = running
+      ? "Läuft: Fahrt " + hc.cycle + " von " + hc.cycles + " · " + hc.phase
+      : (hc.message || "") + " · " + rows.length + "/" + hc.cycles + " Fahrten · " +
+        String(hc.csv_path || "").split(/[\\/]/).pop();
+    el.hcStatus.title = hc.csv_path || "";
+    el.hcSummary.textContent = s
+      ? "Nullpunkt: Mittel " + fmt(s.mean_um, 1) + " µm · σ " + fmt(s.sd_um, 1) + " µm · Spannweite " + fmt(s.range_um, 1) +
+        " µm (" + fmt(s.min_um, 1) + " … " + fmt(s.max_um, 1) + ")  |  Start: σ " + fmt(s.start_ifm_sd_um, 1) + " µm"
+      : "–";
+    const key = JSON.stringify(rows);
+    if (key === lastHomingRowsKey) { return; }
+    lastHomingRowsKey = key;
+    el.hcRows.innerHTML = "";
+    if (rows.length === 0) {
+      el.hcRows.innerHTML = "<tr><td colspan='5' class='muted'>Noch keine Fahrt abgeschlossen.</td></tr>";
+      return;
+    }
+    rows.forEach(function (r) {
+      const tr = document.createElement("tr");
+      [r.run, fmt(r.ifm_at_start_mm, 4), fmt(r.home_deviation_um, 1), fmt(r.ifm_sd_at_home_um, 1), fmt(r.home_duration_s, 1)]
+        .forEach(function (v) {
+          const td = document.createElement("td");
+          td.textContent = v;
+          tr.appendChild(td);
+        });
+      el.hcRows.appendChild(tr);
     });
   }
 
@@ -1479,6 +1542,20 @@
 
   el.warmupResetBtn.addEventListener("click", resetWarmupTimer);
 
+  el.hcStartBtn.addEventListener("click", function () {
+    const cycles = el.hcCyclesInput.valueAsNumber;
+    const start = el.hcStartInput.valueAsNumber;
+    const speed = el.hcSpeedInput.valueAsNumber;
+    if (![cycles, start, speed].every(Number.isFinite)) {
+      showFeedback("Nullstellungsprüfung: Bitte Fahrten, Startposition und Geschwindigkeit angeben.", true);
+      return;
+    }
+    runAction("POST", "/api/homing-check/start", { cycles: cycles, start_mm: start, speed_mm_s: speed }, "Nullstellungsprüfung gestartet.");
+  });
+  el.hcStopBtn.addEventListener("click", function () {
+    runAction("POST", "/api/homing-check/stop", {}, "Nullstellungsprüfung abgebrochen.");
+  });
+
   // Collect and check the run settings; returns null after telling the operator what is missing.
   function runRequest() {
     if (!el.operatorInput.value.trim()) {
@@ -1849,7 +1926,7 @@
     left: null, // null: LEFT_SHARE of the window
     bottom: 165,
     panels: { stage: true, pls: true, data: true },
-    sections: { "stage-manual": false, "stage-auto": false, "pls-manual": false, "pls-auto": false, "pls-params": false },
+    sections: { "stage-manual": false, "stage-auto": false, "stage-zero": false, "pls-manual": false, "pls-auto": false, "pls-params": false },
   };
   const workspace = document.getElementById("workspace");
   const sections = Array.from(document.querySelectorAll("details[data-section]"));

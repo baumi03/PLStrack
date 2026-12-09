@@ -265,9 +265,10 @@ class ProjectManager:
 
     @staticmethod
     def list_artifacts(base_dir: Path) -> Dict[str, List[Dict[str, Any]]]:
-        """List saved sequence runs and manual CSVs inside ``base_dir/raw/``."""
+        """List saved sequence runs, manual CSVs and zero point checks inside ``base_dir/raw/``."""
         runs: List[Dict[str, Any]] = []
         manual: List[Dict[str, Any]] = []
+        homing: List[Dict[str, Any]] = []
 
         runs_dir = Path(base_dir) / "raw" / "runs"
         if runs_dir.is_dir():
@@ -283,7 +284,13 @@ class ProjectManager:
                 rows = max(0, len(f.read_text(encoding="utf-8").splitlines()) - 1)
                 manual.append({"name": f.name, "rows": rows, "path": str(f)})
 
-        return {"runs": runs[:25], "manual": manual[:25]}
+        homing_dir = Path(base_dir) / "raw" / "homing"
+        if homing_dir.is_dir():
+            for f in sorted(homing_dir.glob("homing_check_*.csv"), reverse=True):
+                rows = max(0, len(f.read_text(encoding="utf-8").splitlines()) - 1)
+                homing.append({"name": f.name, "rows": rows, "path": str(f)})
+
+        return {"runs": runs[:25], "manual": manual[:25], "homing": homing[:25]}
 
 
 class ManualMeasurementStorage:
@@ -319,6 +326,69 @@ class ManualMeasurementStorage:
                 writer = csv.DictWriter(fh, fieldnames=MANUAL_CSV_COLUMNS)
                 writer.writerow(sanitized)
                 fh.flush()
+
+
+HOMING_CHECK_CSV_COLUMNS = [
+    "run",
+    "timestamp_utc",
+    "start_target_mm",
+    "stage_at_start_mm",
+    "ifm_at_start_mm",
+    "ifm_sd_at_start_um",
+    "stage_at_home_mm",
+    "ifm_at_home_mm",
+    "home_deviation_um",
+    "ifm_sd_at_home_um",
+    "home_duration_s",
+    "is_homed",
+    "beam_min_pct",
+    "temp_c",
+    "pressure_hpa",
+    "rh_pct",
+]
+
+
+class HomingCheckStorage:
+    """Non-overwritable writer for a zero point check: one CSV row per reference run."""
+
+    def __init__(self, csv_path: Path) -> None:
+        self.csv_path = csv_path
+        self.summary_path = csv_path.with_suffix(".json")
+        self._lock = threading.Lock()
+
+    @classmethod
+    def create(cls, data_dir: Path) -> HomingCheckStorage:
+        """Create a new unique CSV file under ``data_dir/raw/homing/``."""
+        from datetime import datetime, timezone
+
+        homing_dir = Path(data_dir) / "raw" / "homing"
+        homing_dir.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        candidate = homing_dir / f"homing_check_{stamp}.csv"
+        suffix = 1
+        while candidate.exists() or candidate.with_suffix(".json").exists():
+            candidate = homing_dir / f"homing_check_{stamp}_{suffix:02d}.csv"
+            suffix += 1
+        with candidate.open("w", newline="", encoding="utf-8") as fh:
+            csv.DictWriter(fh, fieldnames=HOMING_CHECK_CSV_COLUMNS).writeheader()
+        return cls(candidate)
+
+    def append_row(self, row: Dict[str, Any]) -> None:
+        """Append one reference run and flush to disk."""
+        sanitized = {col: row.get(col, "") for col in HOMING_CHECK_CSV_COLUMNS}
+        with self._lock:
+            with self.csv_path.open("a", newline="", encoding="utf-8") as fh:
+                csv.DictWriter(fh, fieldnames=HOMING_CHECK_CSV_COLUMNS).writerow(sanitized)
+                fh.flush()
+
+    def write_summary(self, summary: Dict[str, Any]) -> None:
+        """Write the parameters and result once, when the check has ended."""
+        with self._lock:
+            if self.summary_path.exists():
+                raise FileExistsError(f"{self.summary_path} already exists")
+            self.summary_path.write_text(
+                json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8"
+            )
 
 
 class RunStorage:
