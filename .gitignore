@@ -17,6 +17,11 @@ logs/
 .DS_Store
 Thumbs.db
 
+# Keysight E1735A drivers: licensed for internal use only, never redistribute.
+# Local copies in build/ stay on disk and keep working.
+*.dll
+*.DLL
+
 # Scan files (large) and proprietary Z+F / PLSmon binaries
 scans/
 *.zfs

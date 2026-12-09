@@ -5,7 +5,7 @@ Windows-Anwendung für die PLS-Prüfstrecke. Sie steuert den Motorschlitten, lie
 | Ordner | Inhalt |
 | :--- | :--- |
 | `source/` | Quellcode, Tests und Build-Skript |
-| `build/` | Fertige Anwendung: `PLStrack.exe`, DLLs, `config.json`, `Start_Mock.bat` |
+| `build/` | Fertige Anwendung: `PLStrack.exe`, `config.json`, `Start_Mock.bat` (die Keysight-DLLs legt jeder selbst dazu, siehe unten) |
 
 Messdaten liegen außerhalb des Repositorys im Nachbarordner `measurements/` (`data_dir` in `config.json`).
 
@@ -30,7 +30,19 @@ Messdaten liegen außerhalb des Repositorys im Nachbarordner `measurements/` (`d
 
 ### Standalone-Desktop-App (`PLStrack`, 32-Bit x86 für Windows 11)
 
-Das fertige 32-Bit-Bundle liegt unter `build/` (`PLStrack.exe` inkl. `E1735A.DLL`, `E1735ACORE.DLL`, `config.json` und `Start_Mock.bat`) und wird bei Bedarf über `source/build_exe.ps1` neu gebaut:
+Das fertige 32-Bit-Bundle liegt unter `build/` (`PLStrack.exe`, `config.json` und `Start_Mock.bat`) und wird bei Bedarf über `source/build_exe.ps1` neu gebaut.
+
+#### Keysight-DLLs für das Interferometer
+
+Für den Hardware-Betrieb des Interferometers braucht `PLStrack.exe` die 32-Bit-Treiber `E1735A.DLL` und `E1735ACORE.DLL` von Keysight im selben Ordner. Sie stehen unter Keysights Software-Lizenz (EULA), die nur die interne Nutzung erlaubt und keine Weitergabe vorsieht. Deshalb sind sie **nicht** in diesem Repository und nicht im Release-Zip enthalten:
+
+1. Die kostenlose Software [E1733A Dimensional Metrology Software (5530 Series)](https://www.keysight.com/us/en/lib/software-detail/computer-software/e1733a-dimensional-metrology-software-5530-series-2957808.html) bei Keysight herunterladen und installieren.
+2. Aus dem Installationsordner (z. B. `C:\Program Files (x86)\Agilent Technologies\E1733A`) `E1735A.dll` und `E1735ACore.dll` neben `PLStrack.exe` kopieren.
+
+Liegen die DLLs schon lokal in `build/`, bleiben sie dort: `.gitignore` schließt sie aus, sie werden also weder committet noch beim Neubau gelöscht. Mock-Modus, Schlitten und Klimasensor laufen auch ohne DLLs.
+
+#### Starten
+
 
 *   **Hardware-Betrieb (Pfad A – Win11-Laptop mit Adapterkabel):** `PLStrack.exe` direkt starten. Vorher in `build/config.json` prüfen, ob `serial_port` auf den tatsächlichen COM-Port des USB-RS232-Adapterkabels zeigt (im Geräte-Manager prüfen, häufig `COM3`/`COM4` statt `COM1`).
 *   **Mock-/Simulationstest:** `Start_Mock.bat` (oder `PLStrack.exe --mock`) starten.
